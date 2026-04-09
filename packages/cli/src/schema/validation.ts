@@ -1,0 +1,23 @@
+// Namespace validation utilities
+export const NAMESPACE_PATTERN = /^@[a-z0-9_-]+\/[a-z0-9_-]+$/;
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidNamespace(namespace: string): boolean {
+  return NAMESPACE_PATTERN.test(namespace);
+}
+
+export function isValidUuid(id: string): boolean {
+  return UUID_PATTERN.test(id);
+}
+
+export function isValidConfidence(value: number): boolean {
+  return value >= 0.0 && value <= 1.0;
+}
+
+export function isValidWeight(value: number): boolean {
+  return value >= 0.0 && value <= 1.0;
+}
+
+export function extractNamespaceOwner(namespace: string): string {
+  return namespace.split('/')[0] ?? '';
+}

@@ -1,0 +1,15 @@
+{
+  "nodes": [
+    { "id": "550e8400-e29b-41d4-a716-446655440001", "namespace": "@test/sample", "type": "concept", "title": "Graph Theory", "body": "The study of graphs as mathematical structures.", "sources": [], "confidence": 1.0, "authority": "testuser", "last_confirmed_at": "2026-04-01T00:00:00Z", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-04-01T00:00:00Z" },
+    { "id": "550e8400-e29b-41d4-a716-446655440002", "namespace": "@test/sample", "type": "concept", "title": "Node", "body": "A vertex in a graph.", "sources": [], "confidence": 1.0, "authority": "testuser", "last_confirmed_at": "2026-04-01T00:00:00Z", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-04-01T00:00:00Z" },
+    { "id": "550e8400-e29b-41d4-a716-446655440003", "namespace": "@test/sample", "type": "concept", "title": "Edge", "body": "A connection between two nodes.", "sources": [], "confidence": 1.0, "authority": "testuser", "last_confirmed_at": "2026-04-01T00:00:00Z", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-04-01T00:00:00Z" },
+    { "id": "550e8400-e29b-41d4-a716-446655440004", "namespace": "@test/sample", "type": "claim", "title": "Graphs model networks", "body": "Graphs are widely used to model real-world networks.", "sources": [], "confidence": 0.9, "authority": "testuser", "last_confirmed_at": "2026-04-01T00:00:00Z", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-04-01T00:00:00Z" },
+    { "id": "550e8400-e29b-41d4-a716-446655440005", "namespace": "@test/sample", "type": "entity", "title": "Dijkstra", "body": "Computer scientist who developed Dijkstra's algorithm.", "sources": [], "confidence": 1.0, "authority": "testuser", "last_confirmed_at": "2026-04-01T00:00:00Z", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-04-01T00:00:00Z" }
+  ],
+  "edges": [
+    { "id": "660e8400-e29b-41d4-a716-446655440001", "from_node": "550e8400-e29b-41d4-a716-446655440001", "to_node": "550e8400-e29b-41d4-a716-446655440002", "type": "defines", "weight": 1.0, "authored_by": "testuser", "namespace": "@test/sample", "created_at": "2026-01-01T00:00:00Z" },
+    { "id": "660e8400-e29b-41d4-a716-446655440002", "from_node": "550e8400-e29b-41d4-a716-446655440001", "to_node": "550e8400-e29b-41d4-a716-446655440003", "type": "defines", "weight": 1.0, "authored_by": "testuser", "namespace": "@test/sample", "created_at": "2026-01-01T00:00:00Z" },
+    { "id": "660e8400-e29b-41d4-a716-446655440003", "from_node": "550e8400-e29b-41d4-a716-446655440004", "to_node": "550e8400-e29b-41d4-a716-446655440001", "type": "supports", "weight": 0.9, "authored_by": "testuser", "namespace": "@test/sample", "created_at": "2026-01-01T00:00:00Z" },
+    { "id": "660e8400-e29b-41d4-a716-446655440004", "from_node": "550e8400-e29b-41d4-a716-446655440005", "to_node": "550e8400-e29b-41d4-a716-446655440001", "type": "mentions", "weight": 0.7, "authored_by": "testuser", "namespace": "@test/sample", "created_at": "2026-01-01T00:00:00Z" }
+  ]
+}

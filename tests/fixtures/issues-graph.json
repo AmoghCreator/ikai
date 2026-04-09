@@ -1,0 +1,16 @@
+{
+  "nodes": [
+    { "id": "770e8400-e29b-41d4-a716-446655440001", "namespace": "@test/issues", "type": "concept", "title": "Orphan Node", "body": "This node has no connections.", "sources": [], "confidence": 1.0, "authority": "testuser", "last_confirmed_at": "2025-01-01T00:00:00Z", "created_at": "2025-01-01T00:00:00Z", "updated_at": "2025-01-01T00:00:00Z" },
+    { "id": "770e8400-e29b-41d4-a716-446655440002", "namespace": "@test/issues", "type": "claim", "title": "Stale Claim", "body": "This claim is very old and has not been confirmed.", "sources": [], "confidence": 1.0, "authority": "testuser", "last_confirmed_at": "2024-01-01T00:00:00Z", "created_at": "2024-01-01T00:00:00Z", "updated_at": "2024-01-01T00:00:00Z" },
+    { "id": "770e8400-e29b-41d4-a716-446655440003", "namespace": "@test/issues", "type": "concept", "title": "Node A", "body": "Part of a cycle.", "sources": [], "confidence": 0.8, "authority": "testuser", "last_confirmed_at": "2026-04-01T00:00:00Z", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-04-01T00:00:00Z" },
+    { "id": "770e8400-e29b-41d4-a716-446655440004", "namespace": "@test/issues", "type": "concept", "title": "Node B", "body": "Part of a cycle.", "sources": [], "confidence": 0.8, "authority": "testuser", "last_confirmed_at": "2026-04-01T00:00:00Z", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-04-01T00:00:00Z" },
+    { "id": "770e8400-e29b-41d4-a716-446655440005", "namespace": "@test/issues", "type": "claim", "title": "Claim with derived_from", "body": "Derived from another claim, but no backlink.", "sources": [], "confidence": 0.7, "authority": "testuser", "last_confirmed_at": "2026-04-01T00:00:00Z", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-04-01T00:00:00Z" },
+    { "id": "770e8400-e29b-41d4-a716-446655440006", "namespace": "@test/issues", "type": "claim", "title": "Source Claim", "body": "Original claim.", "sources": [], "confidence": 0.9, "authority": "testuser", "last_confirmed_at": "2026-04-01T00:00:00Z", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-04-01T00:00:00Z" }
+  ],
+  "edges": [
+    { "id": "880e8400-e29b-41d4-a716-446655440001", "from_node": "770e8400-e29b-41d4-a716-446655440003", "to_node": "770e8400-e29b-41d4-a716-446655440004", "type": "supports", "weight": 0.8, "authored_by": "testuser", "namespace": "@test/issues", "created_at": "2026-01-01T00:00:00Z" },
+    { "id": "880e8400-e29b-41d4-a716-446655440002", "from_node": "770e8400-e29b-41d4-a716-446655440004", "to_node": "770e8400-e29b-41d4-a716-446655440003", "type": "supports", "weight": 0.8, "authored_by": "testuser", "namespace": "@test/issues", "created_at": "2026-01-01T00:00:00Z" },
+    { "id": "880e8400-e29b-41d4-a716-446655440003", "from_node": "770e8400-e29b-41d4-a716-446655440005", "to_node": "770e8400-e29b-41d4-a716-446655440006", "type": "derived_from", "weight": 0.7, "authored_by": "testuser", "namespace": "@test/issues", "created_at": "2026-01-01T00:00:00Z" },
+    { "id": "880e8400-e29b-41d4-a716-446655440004", "from_node": "770e8400-e29b-41d4-a716-446655440003", "to_node": "770e8400-e29b-41d4-a716-446655440006", "type": "contradicts", "weight": 0.5, "authored_by": "testuser", "namespace": "@test/issues", "created_at": "2026-01-01T00:00:00Z" }
+  ]
+}

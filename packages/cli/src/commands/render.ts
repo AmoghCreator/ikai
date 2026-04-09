@@ -1,0 +1,70 @@
+import { Command } from 'commander';
+import { OutputFormatter } from '../output/formatter.js';
+import { requireAuth } from '../auth/token.js';
+import { renderWikiPage } from '../render/wiki.js';
+import { regenerateIndex } from '../render/index.js';
+import { getStore } from '../index.js';
+import { program } from '../index.js';
+
+export function registerRenderCommands(prog: Command): void {
+  prog
+    .command('render [node-id]')
+    .description('Regenerate wiki pages from graph state')
+    .option('--all', 'Render all nodes in the authenticated namespace')
+    .option('--namespace <ns>', 'Namespace to render (used with --all)')
+    .option('--json', 'Output as JSON')
+    .action(async (nodeId: string | undefined, opts: {
+      all?: boolean;
+      namespace?: string;
+      json?: boolean;
+    }) => {
+      const fmt = new OutputFormatter(opts.json ?? false);
+      const auth = requireAuth();
+
+      const store = getStore(program);
+      if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
+
+      if (opts.all) {
+        const namespace = opts.namespace ?? auth.namespace_root + '/default';
+        const nodesResult = await store.listNodesByNamespace(namespace);
+        if (!nodesResult.data) {
+          fmt.error(nodesResult.error?.code ?? 'UNKNOWN', nodesResult.error?.message ?? 'No nodes');
+          return;
+        }
+
+        let rendered = 0;
+        for (const node of nodesResult.data) {
+          const edges = await store.listEdgesFromNode(node.id);
+          const edgesTo = await store.listEdgesToNode(node.id);
+          const allEdges = [...(edges.data ?? []), ...(edgesTo.data ?? [])];
+          await renderWikiPage(node, namespace, allEdges);
+          rendered++;
+        }
+
+        // Regenerate index
+        const byNs = new Map([[namespace, nodesResult.data]]);
+        await regenerateIndex(byNs);
+
+        fmt.success({ rendered_pages: rendered, namespace });
+        return;
+      }
+
+      if (!nodeId) {
+        fmt.error('VALIDATION_ERROR', 'Specify a node ID or use --all');
+        return;
+      }
+
+      const nodeResult = await store.getNode(nodeId);
+      if (!nodeResult.data) {
+        fmt.error('NODE_NOT_FOUND', `Node ${nodeId} not found`);
+        return;
+      }
+
+      const edges = await store.listEdgesFromNode(nodeId);
+      const edgesTo = await store.listEdgesToNode(nodeId);
+      const allEdges = [...(edges.data ?? []), ...(edgesTo.data ?? [])];
+      const path = await renderWikiPage(nodeResult.data, nodeResult.data.namespace, allEdges);
+
+      fmt.success({ rendered: [{ node_id: nodeId, path }] });
+    });
+}

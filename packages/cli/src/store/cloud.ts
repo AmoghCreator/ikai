@@ -1,0 +1,223 @@
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import type {
+  Node,
+  Edge,
+  NamespaceGrant,
+  OperationLogEntry,
+  RawSource,
+  CreateNodeInput,
+  CreateEdgeInput,
+  CreateNamespaceGrantInput,
+  CreateOperationLogEntryInput,
+  CreateRawSourceInput,
+  UpdateNodeInput,
+  StoreResult,
+} from '../schema/types.js';
+import { STORE_ERROR_CODES } from '../schema/types.js';
+
+function mapError(error: unknown): { code: string; message: string } {
+  if (error && typeof error === 'object' && 'message' in error) {
+    const msg = String((error as { message: unknown }).message);
+    if (msg.includes('JWT') || msg.includes('auth')) {
+      return { code: STORE_ERROR_CODES.AUTH_REQUIRED, message: msg };
+    }
+    if (msg.includes('violates row-level security') || msg.includes('permission denied')) {
+      return { code: STORE_ERROR_CODES.NAMESPACE_DENIED, message: msg };
+    }
+    if (msg.includes('duplicate key') || msg.includes('unique constraint')) {
+      return { code: STORE_ERROR_CODES.DUPLICATE_EDGE, message: msg };
+    }
+    return { code: STORE_ERROR_CODES.UNKNOWN, message: msg };
+  }
+  return { code: STORE_ERROR_CODES.UNKNOWN, message: String(error) };
+}
+
+export class CloudStore {
+  private client: SupabaseClient;
+
+  constructor(supabaseUrl: string, supabaseKey: string) {
+    this.client = createClient(supabaseUrl, supabaseKey);
+  }
+
+  setSession(accessToken: string): void {
+    void this.client.auth.setSession({ access_token: accessToken, refresh_token: '' });
+  }
+
+  // ── Nodes ──────────────────────────────────────────────────────────────────
+
+  async createNode(input: CreateNodeInput): Promise<StoreResult<Node>> {
+    const { data, error } = await this.client.from('nodes').insert(input).select().single();
+    if (error) return { data: null, error: mapError(error) };
+    return { data: data as Node, error: null };
+  }
+
+  async getNode(id: string): Promise<StoreResult<Node>> {
+    const { data, error } = await this.client.from('nodes').select('*').eq('id', id).single();
+    if (error) {
+      if (error.code === 'PGRST116') return { data: null, error: { code: STORE_ERROR_CODES.NODE_NOT_FOUND, message: `Node ${id} not found` } };
+      return { data: null, error: mapError(error) };
+    }
+    return { data: data as Node, error: null };
+  }
+
+  async updateNode(id: string, update: UpdateNodeInput): Promise<StoreResult<Node>> {
+    const { data, error } = await this.client
+      .from('nodes')
+      .update(update)
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) return { data: null, error: mapError(error) };
+    return { data: data as Node, error: null };
+  }
+
+  async deleteNode(id: string): Promise<StoreResult<{ deletedCount: number }>> {
+    const { error, count } = await this.client.from('nodes').delete({ count: 'exact' }).eq('id', id);
+    if (error) return { data: null, error: mapError(error) };
+    return { data: { deletedCount: count ?? 0 }, error: null };
+  }
+
+  async listNodesByNamespace(namespace: string): Promise<StoreResult<Node[]>> {
+    const { data, error } = await this.client
+      .from('nodes')
+      .select('*')
+      .eq('namespace', namespace)
+      .order('created_at', { ascending: false });
+    if (error) return { data: null, error: mapError(error) };
+    return { data: (data ?? []) as Node[], error: null };
+  }
+
+  async findNodesByTitle(namespace: string, title: string): Promise<StoreResult<Node[]>> {
+    const { data, error } = await this.client
+      .from('nodes')
+      .select('*')
+      .eq('namespace', namespace)
+      .ilike('title', `%${title}%`)
+      .limit(20);
+    if (error) return { data: null, error: mapError(error) };
+    return { data: (data ?? []) as Node[], error: null };
+  }
+
+  // ── Edges ──────────────────────────────────────────────────────────────────
+
+  async createEdge(input: CreateEdgeInput): Promise<StoreResult<Edge>> {
+    const { data, error } = await this.client.from('edges').insert(input).select().single();
+    if (error) return { data: null, error: mapError(error) };
+    return { data: data as Edge, error: null };
+  }
+
+  async getEdge(id: string): Promise<StoreResult<Edge>> {
+    const { data, error } = await this.client.from('edges').select('*').eq('id', id).single();
+    if (error) return { data: null, error: { code: STORE_ERROR_CODES.EDGE_NOT_FOUND, message: `Edge ${id} not found` } };
+    return { data: data as Edge, error: null };
+  }
+
+  async deleteEdge(id: string): Promise<StoreResult<{ deletedCount: number }>> {
+    const { error, count } = await this.client.from('edges').delete({ count: 'exact' }).eq('id', id);
+    if (error) return { data: null, error: mapError(error) };
+    return { data: { deletedCount: count ?? 0 }, error: null };
+  }
+
+  async listEdgesFromNode(nodeId: string): Promise<StoreResult<Edge[]>> {
+    const { data, error } = await this.client.from('edges').select('*').eq('from_node', nodeId);
+    if (error) return { data: null, error: mapError(error) };
+    return { data: (data ?? []) as Edge[], error: null };
+  }
+
+  async listEdgesToNode(nodeId: string): Promise<StoreResult<Edge[]>> {
+    const { data, error } = await this.client.from('edges').select('*').eq('to_node', nodeId);
+    if (error) return { data: null, error: mapError(error) };
+    return { data: (data ?? []) as Edge[], error: null };
+  }
+
+  async listEdgesByNamespace(namespace: string): Promise<StoreResult<Edge[]>> {
+    const { data, error } = await this.client.from('edges').select('*').eq('namespace', namespace);
+    if (error) return { data: null, error: mapError(error) };
+    return { data: (data ?? []) as Edge[], error: null };
+  }
+
+  // ── Namespace Grants ────────────────────────────────────────────────────────
+
+  async createGrant(input: CreateNamespaceGrantInput): Promise<StoreResult<NamespaceGrant>> {
+    const { data, error } = await this.client
+      .from('namespace_grants')
+      .insert(input)
+      .select()
+      .single();
+    if (error) return { data: null, error: mapError(error) };
+    return { data: data as NamespaceGrant, error: null };
+  }
+
+  async deleteGrant(namespace: string, grantedTo: string): Promise<StoreResult<{ deletedCount: number }>> {
+    const { error, count } = await this.client
+      .from('namespace_grants')
+      .delete({ count: 'exact' })
+      .eq('namespace', namespace)
+      .eq('granted_to', grantedTo);
+    if (error) return { data: null, error: mapError(error) };
+    return { data: { deletedCount: count ?? 0 }, error: null };
+  }
+
+  async listGrantsForNamespace(namespace: string): Promise<StoreResult<NamespaceGrant[]>> {
+    const { data, error } = await this.client
+      .from('namespace_grants')
+      .select('*')
+      .eq('namespace', namespace);
+    if (error) return { data: null, error: mapError(error) };
+    return { data: (data ?? []) as NamespaceGrant[], error: null };
+  }
+
+  async getGrantsForUser(username: string): Promise<StoreResult<NamespaceGrant[]>> {
+    const { data, error } = await this.client
+      .from('namespace_grants')
+      .select('*')
+      .eq('granted_to', username);
+    if (error) return { data: null, error: mapError(error) };
+    return { data: (data ?? []) as NamespaceGrant[], error: null };
+  }
+
+  // ── Operation Log ──────────────────────────────────────────────────────────
+
+  async appendLog(input: CreateOperationLogEntryInput): Promise<StoreResult<OperationLogEntry>> {
+    const { data, error } = await this.client
+      .from('operation_log')
+      .insert(input)
+      .select()
+      .single();
+    if (error) return { data: null, error: mapError(error) };
+    return { data: data as OperationLogEntry, error: null };
+  }
+
+  // ── Raw Sources ────────────────────────────────────────────────────────────
+
+  async createRawSource(input: CreateRawSourceInput): Promise<StoreResult<RawSource>> {
+    const { data, error } = await this.client
+      .from('raw_sources')
+      .insert(input)
+      .select()
+      .single();
+    if (error) return { data: null, error: mapError(error) };
+    return { data: data as RawSource, error: null };
+  }
+
+  async getRawSourceByHash(contentHash: string): Promise<StoreResult<RawSource | null>> {
+    const { data, error } = await this.client
+      .from('raw_sources')
+      .select('*')
+      .eq('content_hash', contentHash)
+      .maybeSingle();
+    if (error) return { data: null, error: mapError(error) };
+    return { data: data as RawSource | null, error: null };
+  }
+
+  // ── Health check ───────────────────────────────────────────────────────────
+
+  async isReachable(): Promise<boolean> {
+    try {
+      const { error } = await this.client.from('nodes').select('id').limit(1);
+      return !error;
+    } catch {
+      return false;
+    }
+  }
+}

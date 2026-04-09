@@ -1,0 +1,17 @@
+{
+  "name": "@ikai/cloud-api",
+  "version": "0.1.0",
+  "description": "IKAI Cloud API — Supabase schema and edge functions",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "echo 'No build step for cloud-api'",
+    "test": "vitest run",
+    "lint": "echo 'No lint step for cloud-api'",
+    "db:push": "supabase db push",
+    "db:reset": "supabase db reset"
+  },
+  "devDependencies": {
+    "vitest": "^2.0.0"
+  }
+}

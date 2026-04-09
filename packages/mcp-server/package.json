@@ -1,0 +1,24 @@
+{
+  "name": "@ikai/mcp-server",
+  "version": "0.1.0",
+  "description": "IKAI MCP Server — thin adapter over ikai CLI",
+  "type": "module",
+  "bin": {
+    "ikai-mcp": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc --project tsconfig.json",
+    "test": "vitest run",
+    "lint": "eslint src/ --ext .ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
+  }
+}
