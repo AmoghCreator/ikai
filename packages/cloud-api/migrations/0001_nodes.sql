@@ -4,11 +4,10 @@
 CREATE TABLE IF NOT EXISTS nodes (
   id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   namespace     TEXT NOT NULL,
-  type          TEXT NOT NULL CHECK (type IN ('concept', 'entity', 'claim', 'source', 'question', 'synthesis')),
+  type          TEXT NOT NULL CHECK (type IN ('concept', 'entity', 'claim', 'source', 'question', 'synthesis', 'section')),
   title         TEXT NOT NULL CHECK (char_length(title) <= 500 AND char_length(trim(title)) > 0),
   body          TEXT,
   sources       TEXT[] NOT NULL DEFAULT '{}',
-  confidence    FLOAT NOT NULL DEFAULT 1.0 CHECK (confidence >= 0.0 AND confidence <= 1.0),
   authority     TEXT NOT NULL,
   last_confirmed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),

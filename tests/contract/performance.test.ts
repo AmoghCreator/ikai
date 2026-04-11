@@ -17,7 +17,6 @@ function makeNode(i: number): Node {
     title: `Node ${i}`,
     body: null,
     sources: [],
-    confidence: 1.0,
     authority: 'owner:bench',
     last_confirmed_at: '2024-01-01T00:00:00.000Z',
     created_at: '2024-01-01T00:00:00.000Z',

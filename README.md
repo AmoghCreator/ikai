@@ -13,23 +13,24 @@ A local-first knowledge graph you own, query from the CLI, expose to AI agents v
 5. [Build the CLI](#build-the-cli)
 6. [First Steps](#first-steps)
 7. [Core Commands](#core-commands)
-8. [MCP Server](#mcp-server)
-9. [VS Code Extension](#vs-code-extension)
-10. [Running Tests](#running-tests)
-11. [Project Structure](#project-structure)
-12. [Architecture at a Glance](#architecture-at-a-glance)
+8. [Cloud API](#cloud-api)
+9. [MCP Server](#mcp-server)
+10. [VS Code Extension](#vs-code-extension)
+11. [Running Tests](#running-tests)
+12. [Project Structure](#project-structure)
+13. [Architecture at a Glance](#architecture-at-a-glance)
 
 ---
 
 ## Prerequisites
 
-| Tool | Version | Install |
-|------|---------|---------|
-| Node.js | 20 LTS | https://nodejs.org or `nvm install 20` |
-| pnpm | 9.x | `npm install -g pnpm` |
-| Docker | any recent | Required for local Supabase |
-| Supabase CLI | latest | `npm install -g supabase` |
-| VS Code | 1.90+ | https://code.visualstudio.com (optional, for extension) |
+| Tool         | Version    | Install                                                 |
+| ------------ | ---------- | ------------------------------------------------------- |
+| Node.js      | 20 LTS     | https://nodejs.org or `nvm install 20`                |
+| pnpm         | 9.x        | `npm install -g pnpm`                                 |
+| Docker       | any recent | Required for local Supabase                             |
+| Supabase CLI | latest     | `npm install -g supabase`                             |
+| VS Code      | 1.90+      | https://code.visualstudio.com (optional, for extension) |
 
 Verify:
 
@@ -65,8 +66,14 @@ ikai uses Supabase as its cloud-canonical store. You can run it locally with Doc
 # Start a local Supabase instance (uses Docker on port 54321)
 supabase start
 
-# Apply the database migrations (nodes, edges, RLS, etc.)
-supabase db push --local
+# Apply the database migrations
+# The canonical SQL lives in packages/cloud-api/migrations/.
+# supabase/migrations/ contains timestamped copies for the CLI.
+# If supabase/migrations/ is empty or missing, copy them first:
+#   mkdir -p supabase/migrations
+#   cp packages/cloud-api/migrations/*.sql supabase/migrations/
+# Then apply:
+supabase db reset
 
 # Get your local credentials
 supabase status
@@ -74,6 +81,24 @@ supabase status
 #   API URL:   http://127.0.0.1:54321
 #   anon key:  eyJ...
 ```
+
+> **Troubleshooting: `Error [OFFLINE]: Cloud store is unreachable`**
+>
+> This means the CLI's health check (`SELECT id FROM nodes LIMIT 1`) returned an error — almost always because the `nodes` table doesn't exist in Supabase.
+>
+> **Root cause**: Supabase CLI only reads migrations from `supabase/migrations/` (with `YYYYMMDDHHmmss_` timestamp prefixes). The canonical SQL files live in `packages/cloud-api/migrations/` with `0001_` prefixes. If the copy step was skipped, `supabase start` creates a blank database with no tables, and every `ikai` write command fails with OFFLINE.
+>
+> **Fix**:
+> ```bash
+> # Verify tables exist
+> psql postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+>   -c "SELECT tablename FROM pg_tables WHERE schemaname='public'"
+>
+> # If empty, apply migrations manually:
+> for f in packages/cloud-api/migrations/*.sql; do
+>   psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -f "$f"
+> done
+> ```
 
 ### Option B — Hosted Supabase project
 
@@ -84,6 +109,7 @@ supabase status
    - `packages/cloud-api/migrations/0002_edges.sql`
    - `packages/cloud-api/migrations/0003_supporting_tables.sql`
    - `packages/cloud-api/migrations/0004_rls.sql`
+   - `packages/cloud-api/migrations/0005_drop_confidence_add_section.sql`
 
 ---
 
@@ -169,33 +195,49 @@ ikai add node \
 ### 3. Add an edge
 
 ```bash
+# Namespace is inferred from the source node — no --namespace needed
 ikai add edge \
   --from <node-id-1> \
   --to   <node-id-2> \
-  --type relates_to \
-  --namespace "@yourname/notes" \
+  --type supports \
   --json
 ```
+
+Valid edge types: `contradicts`, `supports`, `defines`, `extends`, `derived_from`, `mentions`, `proposes_change_to`.
 
 ### 4. Traverse the graph
 
 ```bash
 # BFS from a node, 2 hops
-ikai traverse <node-id> --algorithm bfs --depth 2 --json
+ikai traverse <node-id> --algo bfs --depth 2 --json
 
-# Get parents / children
-ikai traverse parents <node-id> --json
-ikai traverse children <node-id> --json
+# Get parents / children (these are top-level commands, not traverse subcommands)
+ikai parents <node-id> --json
+ikai children <node-id> --json
+
+# Full tree from a node
+ikai tree <node-id> --depth 3 --json
+
+# Node summary + provenance
+ikai explain <node-id> --json
+
+# Optimal subgraph for LLM context
+ikai context <node-id> --max-nodes 20 --json
 ```
 
 ### 5. Ingest a document
 
 ```bash
 # Point at any markdown or text file
-# The --extracted flag accepts a JSON array of { title, type, body, confidence } objects
+# The --extracted flag takes a path to an LLM extraction JSON file, or - for stdin
 ikai ingest ./notes.md \
   --namespace "@yourname/notes" \
-  --extracted '[{"title":"TypeScript","type":"concept","confidence":0.9}]'
+  --extracted ./extraction.json
+
+# Or pipe from stdin
+echo '{...}' | ikai ingest ./notes.md \
+  --namespace "@yourname/notes" \
+  --extracted -
 ```
 
 ### 6. Lint the graph
@@ -204,7 +246,7 @@ ikai ingest ./notes.md \
 ikai lint --namespace "@yourname/notes" --json
 ```
 
-Reports: orphans, stale nodes (confidence decay), missing backlinks, redundant edges, cycles.
+Reports: orphans, stale nodes (last confirmed >180 days ago), missing backlinks, redundant edges, cycles.
 
 ### 7. Render wiki pages
 
@@ -225,12 +267,12 @@ ikai update node <id>            Update a node
 ikai remove node <id>            Delete a node and its edges
 ikai remove edge <id>            Delete an edge
 ikai ingest <path>               Ingest a document into the graph
-ikai traverse <id>               BFS/DFS/k-hop/shortest-path traversal
-ikai traverse parents <id>       Direct parents
-ikai traverse children <id>      Direct children
-ikai traverse tree <id>          Full tree from a node
-ikai traverse explain <id>       Path explanation to another node
-ikai traverse context <id>       Relevant subgraph for AI context
+ikai traverse <id>               BFS/DFS/k-hop/shortest-path traversal (--algo bfs|dfs|khop|shortest-path)
+ikai parents <id>                Direct parents (incoming edges)
+ikai children <id>               Direct children (outgoing edges)
+ikai tree <id>                   Bounded hierarchy from a node
+ikai explain <id>                Summary + provenance + top neighbors
+ikai context <id>                Optimal subgraph for LLM context
 ikai lint                        Health check (orphans, stale, cycles, etc.)
 ikai render                      Generate markdown wiki pages
 ikai graph --namespace <ns>      Export full graph as JSON
@@ -241,10 +283,42 @@ ikai mount <path>                Mount a .ikai-context.yaml context file
 ikai publish <namespace>         Publish namespace to subscriptions registry
 ikai subscribe <namespace>       Subscribe to an external namespace
 ikai sync                        Pull diffs from subscribed namespaces
-ikai --version                   Show version
+ikai version                     Show version
+ikai --version                   Show version (short form)
 ```
 
 All commands accept `--json` to get machine-readable output.
+
+---
+
+## Cloud API
+
+The `packages/cloud-api/` package contains the Supabase schema and migration files. It has no build step — it's a SQL-only package.
+
+### Migrations
+
+| File                           | Creates                                                                     | Description                                                                                                                                                                                     |
+| ------------------------------ | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0001_nodes.sql`             | `nodes` table                                                             | UUID PK, namespace (validated format `@user/project`), type enum (concept, entity, claim, source, question, synthesis, section), auto-updated timestamps                                      |
+| `0002_edges.sql`             | `edges` table                                                             | FK to nodes, type enum (contradicts, supports, defines, extends, derived_from, mentions, proposes_change_to), weight [0.0–1.0], no self-loops, unique constraint on (from_node, to_node, type) |
+| `0003_supporting_tables.sql` | `namespace_grants`, `operation_log`, `raw_sources`, `subscriptions` | Collaboration grants, append-only operation log (JSONB), ingested source tracking (content_hash unique), namespace subscriptions                                                                |
+| `0004_rls.sql`               | Row-Level Security policies                                                 | RLS enabled on all 6 tables with policies for owner, collaborators (via grants), and subscribers                                                                                                |
+
+### Scripts
+
+```bash
+# Push migrations to your Supabase instance
+pnpm --filter @ikai/cloud-api db:push
+
+# Reset database (destructive — drops and recreates all tables)
+s
+# Run migration tests
+pnpm --filter @ikai/cloud-api test
+```
+
+### Migration tests
+
+The migration test suite at `packages/cloud-api/tests/migrations.test.ts` validates that the SQL files parse correctly and define the expected schema.
 
 ---
 
@@ -282,25 +356,39 @@ Add to your `~/Library/Application Support/Claude/claude_desktop_config.json` (m
 
 ### Available MCP tools
 
-| Tool | Description |
-|------|-------------|
-| `ikai_ingest` | Ingest a document into the graph |
-| `ikai_add_node` | Create a node |
-| `ikai_add_edge` | Create an edge |
-| `ikai_update_node` | Update a node |
-| `ikai_remove` | Delete a node or edge |
-| `ikai_traverse` | BFS/DFS/k-hop traversal |
-| `ikai_parents` | Get parent nodes |
-| `ikai_children` | Get child nodes |
-| `ikai_context` | Get AI context subgraph |
-| `ikai_hubs` | Top hub nodes |
-| `ikai_explain` | Explain path between nodes |
-| `ikai_lint` | Run health check |
-| `ikai_render` | Regenerate wiki pages |
-| `ikai_sync` | Pull from subscribed namespaces |
-| `ikai_publish` | Publish a namespace |
+**Mutation tools:**
 
-The `ikai_index` resource (`ikai://index`) exposes your wiki index to the model.
+| Tool                 | Description                                                             |
+| -------------------- | ----------------------------------------------------------------------- |
+| `ikai_ingest`      | Ingest a raw source document (extracts entities, claims, relationships) |
+| `ikai_add_node`    | Create a single knowledge node                                          |
+| `ikai_add_edge`    | Create a typed relationship between two nodes                           |
+| `ikai_update_node` | Update a node's mutable fields (title, body)                            |
+| `ikai_remove`      | Delete a node or edge (node removal cascades to connected edges)        |
+
+**Traversal tools:**
+
+| Tool              | Description                                                |
+| ----------------- | ---------------------------------------------------------- |
+| `ikai_traverse` | BFS/DFS/k-hop/shortest-path traversal from a node          |
+| `ikai_parents`  | Get parent nodes (incoming edges) for provenance           |
+| `ikai_children` | Get child nodes (outgoing edges)                           |
+| `ikai_hubs`     | Top hub nodes in a namespace by PageRank/degree centrality |
+| `ikai_explain`  | Node summary: body, provenance, top neighbors              |
+| `ikai_context`  | Assemble optimal node set for LLM prompt context           |
+
+**Maintenance tools:**
+
+| Tool             | Description                                          |
+| ---------------- | ---------------------------------------------------- |
+| `ikai_lint`    | Run health check (orphans, stale, cycles, backlinks) |
+| `ikai_render`  | Regenerate wiki pages from graph state               |
+| `ikai_sync`    | Pull updates from subscribed namespaces              |
+| `ikai_publish` | Publish a namespace to the subscriptions registry    |
+
+### MCP resource
+
+The `ikai_index` resource (`ikai://index`) exposes your wiki index (`~/.ikai-data/wiki/index.md`) to the model. This is a **resource**, not a tool — models can read it for context but don't call it like a tool.
 
 ---
 
@@ -315,7 +403,7 @@ pnpm --filter @ikai/vscode-extension build
 1. Open the `packages/vscode-extension/` folder in VS Code
 2. Press **F5** to launch the Extension Development Host
 3. In the new window, open the Command Palette (`Ctrl+Shift+P`) and run:
-   - `IKAI: Open Graph Panel` — interactive force-directed graph  
+   - `IKAI: Open Graph Panel` — interactive force-directed graph
    - `IKAI: Attach Node to Chat` — pin a node into Copilot context
 
 The graph panel polls `ikai graph --namespace <ns> --json` every 10 seconds and renders a live force-directed visualization.
@@ -323,6 +411,7 @@ The graph panel polls `ikai graph --namespace <ns> --json` every 10 seconds and 
 ### Copilot integration
 
 The extension registers two LM tools visible to GitHub Copilot:
+
 - `ikai_get_node` — look up a node by ID or title
 - `ikai_get_context` — pull the relevant subgraph for a query
 
@@ -338,33 +427,59 @@ And a `@ikai` chat participant you can use directly in the Copilot chat panel.
 # All contract + integration tests (no live Supabase required)
 pnpm test
 
+# Run package-level tests (cloud-api migration tests, etc.)
+pnpm test:packages
+
 # Watch mode during development
-node_modules/.bin/vitest --config vitest.config.ts
+npx vitest --config vitest.config.ts
 ```
-
-Test output:
-
-```
- Test Files  10 passed (10)
-      Tests  77 passed | 1 skipped (78)
-```
-
-The skipped test is the E2E round-trip (`T095`) which needs a live Supabase instance.
 
 ### Test categories
 
-| Path | What it tests |
-|------|---------------|
-| `tests/contract/cli-output-shapes.test.ts` | All `--json` output shapes match contracts |
-| `tests/contract/mcp-schema-validation.test.ts` | MCP tool parameter schemas |
-| `tests/contract/mcp-tools.test.ts` | MCP tool registration correctness |
-| `tests/contract/graph-algorithms.test.ts` | BFS, DFS, k-hop, shortest-path, topo-sort |
-| `tests/contract/dedup.test.ts` | Title similarity dedup logic |
-| `tests/contract/dedup-rate.test.ts` | < 5% false-negative rate on duplicate pairs |
-| `tests/contract/stale-detection.test.ts` | Confidence decay / stale node detection |
-| `tests/contract/performance.test.ts` | BFS on 10k-node graph in < 3s |
-| `tests/contract/rls-bypass.test.ts` | RLS policy structure verification |
-| `tests/integration/setup-verification.test.ts` | Project structure sanity checks |
+| Path                                                | What it tests                                |
+| --------------------------------------------------- | -------------------------------------------- |
+| `tests/contract/cli-output-shapes.test.ts`        | All `--json` output shapes match contracts |
+| `tests/contract/mcp-schema-validation.test.ts`    | MCP tool parameter schemas                   |
+| `tests/contract/mcp-tools.test.ts`                | MCP tool registration correctness            |
+| `tests/contract/graph-algorithms.test.ts`         | BFS, DFS, k-hop, shortest-path, topo-sort    |
+| `tests/contract/dedup.test.ts`                    | Title similarity dedup logic                 |
+| `tests/contract/dedup-rate.test.ts`               | < 5% false-negative rate on duplicate pairs  |
+| `tests/contract/stale-detection.test.ts`          | Time-based stale node detection              |
+| `tests/contract/performance.test.ts`              | BFS on 10k-node graph in < 3s                |
+| `tests/contract/rls-bypass.test.ts`               | RLS policy structure verification            |
+| `tests/contract/skill-template-structure.test.ts` | SKILL.md file validation                     |
+| `tests/integration/setup-verification.test.ts`    | Project structure sanity checks              |
+| `packages/cloud-api/tests/migrations.test.ts`     | SQL migration schema verification            |
+
+---
+
+## Resetting Local Data
+
+All local state lives in `~/.ikai-data/`. A full reset clears the DuckDB projection cache, rendered wiki pages, and the operation log. Auth credentials and Supabase connection config are preserved.
+
+```bash
+# Clear local graph, wiki, and log — safe to run at any time
+rm -f ~/.ikai-data/graph.db \
+       ~/.ikai-data/log.md && \
+rm -rf ~/.ikai-data/wiki && \
+mkdir -p ~/.ikai-data/wiki
+```
+
+To also reset the cloud (Supabase) side, truncate the tables in your Supabase instance:
+
+```sql
+-- Run in the Supabase SQL editor or via psql
+TRUNCATE nodes, edges, raw_sources, operation_log CASCADE;
+```
+
+Or if using a local Supabase instance, reset it entirely:
+
+```bash
+# Drops and recreates all tables — destructive
+pnpm --filter @ikai/cloud-api db:reset
+```
+
+> **What is NOT cleared**: `~/.ikai-data/auth.json` (OAuth token) and `~/.ikai-data/config.json` (Supabase URL + key). Delete those manually if you need a complete wipe.
 
 ---
 
@@ -387,8 +502,9 @@ ikai/
 │   │       └── output/          --json / human formatter
 │   ├── mcp-server/              Thin stdio MCP adapter — calls ikai CLI
 │   ├── vscode-extension/        Graph panel + LM tools + @ikai chat participant
-│   └── cloud-api/
-│       └── migrations/          Supabase SQL migrations (0001–0004)
+│   └── cloud-api/               Supabase schema — SQL-only, no build step
+│       ├── migrations/          Supabase SQL migrations (0001–0004)
+│       └── tests/               Migration schema validation tests
 ├── tests/
 │   ├── contract/                Output shape + algorithm + security tests
 │   ├── integration/             End-to-end tests (require live Supabase)
@@ -431,6 +547,7 @@ User / AI Agent
 ```
 
 Local data lives at `~/.ikai-data/`:
+
 - `graph.db` — DuckDB projection cache
 - `wiki/` — rendered markdown wiki pages
 - `wiki/index.md` — node title index

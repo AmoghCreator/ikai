@@ -35,7 +35,6 @@ export async function renderWikiPage(
     '',
     `**Type**: ${node.type}  `,
     `**Namespace**: ${node.namespace}  `,
-    `**Confidence**: ${node.confidence.toFixed(2)}  `,
     `**Authority**: ${node.authority}  `,
     `**ID**: \`${node.id}\`  `,
     `**Last Confirmed**: ${node.last_confirmed_at}  `,

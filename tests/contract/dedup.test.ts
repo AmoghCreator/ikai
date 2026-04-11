@@ -9,7 +9,6 @@ const mockNode = (id: string, title: string, namespace: string): Node => ({
   title,
   body: null,
   sources: [],
-  confidence: 1.0,
   authority: 'testuser',
   last_confirmed_at: '2026-01-01T00:00:00Z',
   created_at: '2026-01-01T00:00:00Z',

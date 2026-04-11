@@ -3,7 +3,7 @@ import { OutputFormatter } from '../output/formatter.js';
 import { requireAuth } from '../auth/token.js';
 import { checkAuthority, isWriteAllowed } from '../auth/authority.js';
 import { createProposal } from '../auth/proposals.js';
-import { isValidNamespace, isValidConfidence, isValidUuid } from '../schema/validation.js';
+import { isValidNamespace, isValidUuid, namespaceError } from '../schema/validation.js';
 import type { NodeType } from '../schema/types.js';
 import { getStore } from '../index.js';
 import { program } from '../index.js';
@@ -19,31 +19,24 @@ export function registerAddCommands(prog: Command): void {
     .requiredOption('--type <type>', 'Node type: concept|entity|claim|source|question|synthesis')
     .requiredOption('--namespace <ns>', 'Target namespace (e.g. @alice/research)')
     .option('--body <md>', 'Markdown body content')
-    .option('--confidence <float>', 'Confidence score [0.0–1.0]', '1.0')
     .option('--json', 'Output as JSON')
     .action(async (opts: {
       title: string;
       type: string;
       namespace: string;
       body?: string;
-      confidence: string;
       json?: boolean;
     }) => {
       const fmt = new OutputFormatter(opts.json ?? false);
       const auth = requireAuth();
 
       if (!isValidNamespace(opts.namespace)) {
-        fmt.error('VALIDATION_ERROR', `Invalid namespace format: ${opts.namespace}. Use @username/project`);
+        fmt.error('VALIDATION_ERROR', namespaceError(opts.namespace));
         return;
       }
-      const validTypes: NodeType[] = ['concept', 'entity', 'claim', 'source', 'question', 'synthesis'];
+      const validTypes: NodeType[] = ['concept', 'entity', 'claim', 'source', 'question', 'synthesis', 'section'];
       if (!validTypes.includes(opts.type as NodeType)) {
         fmt.error('VALIDATION_ERROR', `Invalid type: ${opts.type}. Valid: ${validTypes.join('|')}`);
-        return;
-      }
-      const confidence = parseFloat(opts.confidence);
-      if (!isValidConfidence(confidence)) {
-        fmt.error('VALIDATION_ERROR', 'Confidence must be between 0.0 and 1.0');
         return;
       }
       if (!opts.title.trim()) {
@@ -82,7 +75,6 @@ export function registerAddCommands(prog: Command): void {
         title: opts.title.trim(),
         body: opts.body ?? null,
         sources: [],
-        confidence,
         authority: auth.username,
         last_confirmed_at: now,
       });

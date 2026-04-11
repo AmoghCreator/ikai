@@ -1,4 +1,8 @@
 import { spawn } from 'child_process';
+import * as vscode from 'vscode';
+import { homedir } from 'os';
+import { join } from 'path';
+import { existsSync } from 'fs';
 
 export interface CliResult {
   success: boolean;
@@ -6,15 +10,32 @@ export interface CliResult {
   error: string | null;
 }
 
+/** Resolve the ikai binary path. Checks (in order):
+ * 1. VS Code setting `ikai.cliPath`
+ * 2. Common install locations (~/.local/bin/ikai, npx-style)
+ * 3. Falls back to bare `ikai` (relies on PATH)
+ */
+function resolveCliPath(): string {
+  const configured = vscode.workspace.getConfiguration('ikai').get<string>('cliPath');
+  if (configured) return configured;
+
+  const localBin = join(homedir(), '.local', 'bin', 'ikai');
+  if (existsSync(localBin)) return localBin;
+
+  return 'ikai';
+}
+
 /**
  * CLI subprocess runner — T065
  * Spawns `ikai <args> --json` and parses stdout.
+ * Uses shell: true so the user's PATH (including mise, nvm, etc.) is available.
  */
 export async function runIkaiCli(args: string[]): Promise<CliResult> {
+  const cliPath = resolveCliPath();
   return new Promise((resolve) => {
-    const child = spawn('ikai', [...args, '--json'], {
+    const child = spawn(cliPath, [...args, '--json'], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      shell: false,
+      shell: true,
     });
 
     let stdout = '';

@@ -1,8 +1,8 @@
 import type { Node, Edge } from '../schema/types.js';
 
 export interface GraphDiffResult {
-  toCreate: Array<{ title: string; type: Node['type']; body?: string | null; confidence: number }>;
-  toUpdate: Array<{ existingId: string; title: string; body?: string | null; confidence: number }>;
+  toCreate: Array<{ title: string; type: Node['type']; body?: string | null; section_index?: number; heading_level?: number; parent_section_title?: string }>;
+  toUpdate: Array<{ existingId: string; title: string; body?: string | null }>;
   toSkip: Array<{ existingId: string; title: string; reason: string }>;
 }
 
@@ -21,27 +21,38 @@ export interface EdgeDiffResult {
  * Federation snapshot mode: given two snapshots, return { added, updated, removed }.
  */
 export function computeNodeDiff(
-  proposedNodes: Array<{ title: string; type: Node['type']; body?: string | null; confidence: number }>,
+  proposedNodes: Array<{ title: string; type: Node['type']; body?: string | null; section_index?: number; heading_level?: number; parent_section_title?: string }>,
   existingNodes: Node[],
   existingByTitle: Map<string, Node>,
+  sourceId?: string,
 ): GraphDiffResult {
+  // For section nodes, build a source-scoped lookup: "<sourceId>:<title>" → Node.
+  // This prevents generic headings ("Introduction", "Conclusion") from colliding across sources.
+  const existingBySourceTitle = new Map<string, Node>();
+  if (sourceId) {
+    for (const node of existingNodes) {
+      if (node.type === 'section' && node.sources.includes(sourceId)) {
+        existingBySourceTitle.set(node.title.toLowerCase().trim(), node);
+      }
+    }
+  }
   const toCreate: GraphDiffResult['toCreate'] = [];
   const toUpdate: GraphDiffResult['toUpdate'] = [];
   const toSkip: GraphDiffResult['toSkip'] = [];
 
   for (const proposed of proposedNodes) {
-    const existing = existingByTitle.get(proposed.title.toLowerCase().trim());
+    // Section nodes use source-scoped matching; all other types use global title matching.
+    const lookup = proposed.type === 'section' && sourceId
+      ? existingBySourceTitle
+      : existingByTitle;
+    const existing = lookup.get(proposed.title.toLowerCase().trim());
     if (!existing) {
       toCreate.push(proposed);
-    } else if (
-      existing.body !== proposed.body ||
-      Math.abs(existing.confidence - proposed.confidence) > 0.01
-    ) {
+    } else if (existing.body !== proposed.body) {
       toUpdate.push({
         existingId: existing.id,
         title: proposed.title,
         body: proposed.body ?? null,
-        confidence: proposed.confidence,
       });
     } else {
       toSkip.push({

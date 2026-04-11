@@ -6,12 +6,13 @@ export function isValidNamespace(namespace: string): boolean {
   return NAMESPACE_PATTERN.test(namespace);
 }
 
-export function isValidUuid(id: string): boolean {
-  return UUID_PATTERN.test(id);
+export function namespaceError(namespace: string): string {
+  const suggestion = namespace.toLowerCase().replace(/[^@a-z0-9_\-/]/g, '-');
+  return `Invalid namespace "${namespace}". Must be lowercase @owner/project (e.g. ${suggestion}).`;
 }
 
-export function isValidConfidence(value: number): boolean {
-  return value >= 0.0 && value <= 1.0;
+export function isValidUuid(id: string): boolean {
+  return UUID_PATTERN.test(id);
 }
 
 export function isValidWeight(value: number): boolean {

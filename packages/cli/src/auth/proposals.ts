@@ -29,7 +29,6 @@ export async function createProposal(
     title: `Proposal: ${changeDescription}`,
     body: `## Proposed Change\n\n${JSON.stringify(proposedChange, null, 2)}\n\n**Status**: OPEN`,
     sources: [],
-    confidence: 1.0,
     authority: actorUsername,
     last_confirmed_at: now,
   });

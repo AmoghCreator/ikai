@@ -11,4 +11,14 @@ await esbuild.build({
   sourcemap: true,
 });
 
+await esbuild.build({
+  entryPoints: ['src/webview/main.ts'],
+  bundle: true,
+  outfile: 'dist/webview.js',
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2020',
+  sourcemap: true,
+});
+
 console.log('VS Code extension built successfully.');

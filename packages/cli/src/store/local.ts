@@ -88,7 +88,6 @@ export class LocalStore {
           title TEXT NOT NULL,
           body TEXT,
           sources TEXT NOT NULL DEFAULT '[]',
-          confidence DOUBLE NOT NULL DEFAULT 1.0,
           authority TEXT NOT NULL,
           last_confirmed_at TEXT NOT NULL,
           created_at TEXT NOT NULL,
@@ -157,11 +156,11 @@ export class LocalStore {
     };
     try {
       await this.run(
-        `INSERT INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           node.id, node.namespace, node.type, node.title,
           node.body ?? null, JSON.stringify(node.sources),
-          node.confidence, node.authority, node.last_confirmed_at,
+          node.authority, node.last_confirmed_at,
           node.created_at, node.updated_at,
         ],
       );
@@ -194,10 +193,10 @@ export class LocalStore {
     };
     try {
       await this.run(
-        `UPDATE nodes SET title=?, body=?, confidence=?, sources=?, last_confirmed_at=?, updated_at=? WHERE id=?`,
+        `UPDATE nodes SET title=?, body=?, sources=?, last_confirmed_at=?, updated_at=? WHERE id=?`,
         [
           updated.title, updated.body ?? null,
-          updated.confidence, JSON.stringify(updated.sources),
+          JSON.stringify(updated.sources),
           updated.last_confirmed_at, updated.updated_at, id,
         ],
       );
@@ -229,6 +228,30 @@ export class LocalStore {
     }
   }
 
+  async listAllNodes(): Promise<StoreResult<Node[]>> {
+    try {
+      const rows = await this.query<Record<string, string>>(
+        'SELECT * FROM nodes ORDER BY created_at DESC',
+        [],
+      );
+      return { data: rows.map((r) => this.rowToNode(r)), error: null };
+    } catch (err) {
+      return { data: null, error: { code: STORE_ERROR_CODES.UNKNOWN, message: String(err) } };
+    }
+  }
+
+  async listNamespaces(): Promise<StoreResult<string[]>> {
+    try {
+      const rows = await this.query<{ namespace: string }>(
+        'SELECT DISTINCT namespace FROM nodes ORDER BY namespace',
+        [],
+      );
+      return { data: rows.map((r) => r.namespace), error: null };
+    } catch (err) {
+      return { data: null, error: { code: STORE_ERROR_CODES.UNKNOWN, message: String(err) } };
+    }
+  }
+
   async findNodesByTitle(namespace: string, title: string): Promise<StoreResult<Node[]>> {
     try {
       const rows = await this.query<Record<string, string>>(
@@ -241,14 +264,60 @@ export class LocalStore {
     }
   }
 
+  /**
+   * Search nodes across ALL namespaces by token-based keyword match on title and body.
+   * The query is split into individual tokens; a node matches if ANY token appears in its
+   * title or body. Results are ranked by match density: title hits score 2, body hits 1,
+   * with tie-breaking by total matching token count then recency.
+   */
+  async searchNodes(query: string, limit: number = 30): Promise<StoreResult<Node[]>> {
+    try {
+      const tokens = query
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter(Boolean);
+
+      if (tokens.length === 0) return { data: [], error: null };
+
+      // Build per-token LIKE conditions and a score expression
+      // Score = sum of (2 if title matches + 1 if body matches) across all tokens
+      const whereFragments: string[] = [];
+      const scoreFragments: string[] = [];
+      const params: string[] = [];
+
+      for (const token of tokens) {
+        const t = `%${token}%`;
+        whereFragments.push(`(lower(title) LIKE ? OR lower(body) LIKE ?)`);
+        scoreFragments.push(
+          `(CASE WHEN lower(title) LIKE ? THEN 2 ELSE 0 END + CASE WHEN lower(body) LIKE ? THEN 1 ELSE 0 END)`,
+        );
+        params.push(t, t, t, t);
+      }
+
+      const sql = `
+        SELECT *,
+          (${scoreFragments.join(' + ')}) AS _score
+        FROM nodes
+        WHERE ${whereFragments.join(' OR ')}
+        ORDER BY _score DESC, created_at DESC
+        LIMIT ?`;
+
+      const rows = await this.query<Record<string, string>>(sql, [...params, String(limit)]);
+      return { data: rows.map((r) => this.rowToNode(r)), error: null };
+    } catch (err) {
+      return { data: null, error: { code: STORE_ERROR_CODES.UNKNOWN, message: String(err) } };
+    }
+  }
+
   async upsertNode(node: Node): Promise<StoreResult<Node>> {
     try {
       await this.run(
-        `INSERT OR REPLACE INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           node.id, node.namespace, node.type, node.title,
           node.body ?? null, JSON.stringify(node.sources),
-          node.confidence, node.authority, node.last_confirmed_at,
+          node.authority, node.last_confirmed_at,
           node.created_at, node.updated_at,
         ],
       );
@@ -330,6 +399,18 @@ export class LocalStore {
       const rows = await this.query<Record<string, string>>(
         'SELECT * FROM edges WHERE namespace = ?',
         [namespace],
+      );
+      return { data: rows.map((r) => this.rowToEdge(r)), error: null };
+    } catch (err) {
+      return { data: null, error: { code: STORE_ERROR_CODES.UNKNOWN, message: String(err) } };
+    }
+  }
+
+  async listAllEdges(): Promise<StoreResult<Edge[]>> {
+    try {
+      const rows = await this.query<Record<string, string>>(
+        'SELECT * FROM edges ORDER BY created_at DESC',
+        [],
       );
       return { data: rows.map((r) => this.rowToEdge(r)), error: null };
     } catch (err) {
@@ -423,7 +504,6 @@ export class LocalStore {
       title: row['title']!,
       body: row['body'] ?? null,
       sources: JSON.parse(row['sources'] ?? '[]') as string[],
-      confidence: parseFloat(row['confidence'] ?? '1'),
       authority: row['authority']!,
       last_confirmed_at: row['last_confirmed_at']!,
       created_at: row['created_at']!,

@@ -21,6 +21,8 @@ import { registerFederationCommands } from './commands/federation.js';
 import { registerMountCommand } from './commands/mount.js';
 import { registerGraphCommand } from './commands/graph.js';
 import { registerHubsCommand } from './commands/hubs.js';
+import { registerSearchCommand } from './commands/search.js';
+import { registerAnalyseCommand } from './commands/analyse.js';
 
 const program = new Command();
 
@@ -46,17 +48,16 @@ registerFederationCommands(program);
 registerMountCommand(program);
 registerGraphCommand(program);
 registerHubsCommand(program);
+registerSearchCommand(program);
+registerAnalyseCommand(program);
 
 // ── Store initialization ─────────────────────────────────────────────────────
 
 async function createStore(): Promise<StoreRouter | null> {
   try {
-    const config = getConfig();
+    const config = await getConfig();
     const auth = loadAuth();
-    const cloud = new CloudStore(config.supabaseUrl, config.supabaseAnonKey);
-    if (auth?.access_token) {
-      cloud.setSession(auth.access_token);
-    }
+    const cloud = new CloudStore(config.supabaseUrl, config.supabaseAnonKey, auth?.access_token);
     const local = new LocalStore();
     const router = new StoreRouter(cloud, local);
     await router.init();

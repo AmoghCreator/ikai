@@ -2,7 +2,6 @@ import { Command } from 'commander';
 import { OutputFormatter } from '../output/formatter.js';
 import { requireAuth } from '../auth/token.js';
 import { checkAuthority, isWriteAllowed } from '../auth/authority.js';
-import { isValidConfidence } from '../schema/validation.js';
 import { getStore } from '../index.js';
 import { program } from '../index.js';
 
@@ -14,12 +13,10 @@ export function registerUpdateCommands(prog: Command): void {
     .description("Update a node's mutable fields")
     .option('--title <title>', 'New title')
     .option('--body <md>', 'New markdown body')
-    .option('--confidence <float>', 'New confidence score [0.0–1.0]')
     .option('--json', 'Output as JSON')
     .action(async (id: string, opts: {
       title?: string;
       body?: string;
-      confidence?: string;
       json?: boolean;
     }) => {
       const fmt = new OutputFormatter(opts.json ?? false);
@@ -49,17 +46,9 @@ export function registerUpdateCommands(prog: Command): void {
         update['title'] = opts.title.trim();
       }
       if (opts.body !== undefined) update['body'] = opts.body;
-      if (opts.confidence !== undefined) {
-        const conf = parseFloat(opts.confidence);
-        if (!isValidConfidence(conf)) {
-          fmt.error('VALIDATION_ERROR', 'Confidence must be between 0.0 and 1.0');
-          return;
-        }
-        update['confidence'] = conf;
-      }
 
       if (Object.keys(update).length === 0) {
-        fmt.error('VALIDATION_ERROR', 'No update fields provided. Use --title, --body, or --confidence.');
+        fmt.error('VALIDATION_ERROR', 'No update fields provided. Use --title or --body.');
         return;
       }
 

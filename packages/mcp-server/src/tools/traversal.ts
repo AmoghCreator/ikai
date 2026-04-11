@@ -57,7 +57,7 @@ export function registerTraversalTools(server: McpServer): void {
 
   server.tool(
     'ikai_explain',
-    'Get a summary of a node: body, provenance, confidence, and top connected neighbors.',
+    'Get a summary of a node: body, provenance, and top connected neighbors.',
     { node_id: z.string().describe('Node UUID') },
     async (params) => runCli(['explain', params.node_id]),
   );

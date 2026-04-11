@@ -1,7 +1,7 @@
 // Shared TypeScript types matching data-model.md
 // T016: packages/cli/src/schema/types.ts
 
-export type NodeType = 'concept' | 'entity' | 'claim' | 'source' | 'question' | 'synthesis';
+export type NodeType = 'concept' | 'entity' | 'claim' | 'source' | 'question' | 'synthesis' | 'section';
 
 export type EdgeType =
   | 'contradicts'
@@ -21,7 +21,6 @@ export interface Node {
   title: string;
   body?: string | null;
   sources: string[];
-  confidence: number;
   authority: string;
   last_confirmed_at: string; // ISO 8601 timestamptz — FR-001
   created_at: string;
@@ -83,7 +82,7 @@ export type CreateNamespaceGrantInput = Omit<NamespaceGrant, 'id' | 'created_at'
 export type CreateOperationLogEntryInput = Omit<OperationLogEntry, 'id' | 'created_at'>;
 export type CreateRawSourceInput = Omit<RawSource, 'id' | 'created_at'>;
 
-export type UpdateNodeInput = Partial<Pick<Node, 'title' | 'body' | 'confidence' | 'sources' | 'last_confirmed_at'>>;
+export type UpdateNodeInput = Partial<Pick<Node, 'title' | 'body' | 'sources' | 'last_confirmed_at'>>;
 
 // Authority tiers
 export type AuthorityTier = 'OWNER' | 'COLLABORATOR' | 'READ_ONLY' | 'DENIED';

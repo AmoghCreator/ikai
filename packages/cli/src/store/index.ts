@@ -97,11 +97,39 @@ export class StoreRouter {
     return this.cloud.listNodesByNamespace(namespace);
   }
 
+  async listAllNodes(): Promise<StoreResult<Node[]>> {
+    if (this._cloudReachable) {
+      return this.cloud.listAllNodes();
+    }
+    return this.local.listAllNodes();
+  }
+
+  async listNamespaces(): Promise<StoreResult<string[]>> {
+    if (this._cloudReachable) {
+      return this.cloud.listNamespaces();
+    }
+    return this.local.listNamespaces();
+  }
+
   async findNodesByTitle(namespace: string, title: string): Promise<StoreResult<Node[]>> {
     const local = await this.local.findNodesByTitle(namespace, title);
     if (local.data && local.data.length > 0) return local;
     if (!this._cloudReachable) return { data: [], error: null };
     return this.cloud.findNodesByTitle(namespace, title);
+  }
+
+  /**
+   * Search nodes across all namespaces by keyword.
+   * Always goes to cloud (authoritative, cross-namespace).
+   * Falls back to the local DuckDB projection if cloud is offline — note: the
+   * local cache may only contain the namespaces this machine has previously
+   * accessed, so offline results may be incomplete.
+   */
+  async searchNodes(query: string, limit: number = 30): Promise<StoreResult<Node[]>> {
+    if (this._cloudReachable) {
+      return this.cloud.searchNodes(query, limit);
+    }
+    return this.local.searchNodes(query, limit);
   }
 
   // ── Edges ──────────────────────────────────────────────────────────────────
@@ -141,6 +169,13 @@ export class StoreRouter {
 
   async listEdgesByNamespace(namespace: string): Promise<StoreResult<Edge[]>> {
     return this.local.listEdgesByNamespace(namespace);
+  }
+
+  async listAllEdges(): Promise<StoreResult<Edge[]>> {
+    if (this._cloudReachable) {
+      return this.cloud.listAllEdges();
+    }
+    return this.local.listAllEdges();
   }
 
   // ── Namespace Grants ────────────────────────────────────────────────────────

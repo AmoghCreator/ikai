@@ -1,9 +1,10 @@
 import { Command } from 'commander';
 import { readFileSync } from 'fs';
+import { basename } from 'path';
 import { OutputFormatter } from '../output/formatter.js';
 import { requireAuth } from '../auth/token.js';
 import { checkAuthority, isWriteAllowed } from '../auth/authority.js';
-import { isValidNamespace } from '../schema/validation.js';
+import { isValidNamespace, namespaceError } from '../schema/validation.js';
 import { storeRawSource } from '../ingest/source-store.js';
 import { findDedupCandidates } from '../ingest/dedup.js';
 import { computeNodeDiff } from '../graph/diff.js';
@@ -19,11 +20,16 @@ interface ExtractionSchema {
     title: string;
     type: NodeType;
     body: string;
-    confidence: number;
+    section_index?: number;
+    heading_level?: number;
+    parent_section_title?: string;
   }>;
   proposed_edges: Array<{
     from_title: string;
-    to_title: string;
+    /** Intra-document edge: title of another node in this batch */
+    to_title?: string;
+    /** Cross-graph edge: UUID of an existing node found via `ikai search` */
+    to_id?: string;
     type: EdgeType;
     weight: number;
   }>;
@@ -45,7 +51,7 @@ export function registerIngestCommand(prog: Command): void {
       const auth = requireAuth();
 
       if (!isValidNamespace(opts.namespace)) {
-        fmt.error('VALIDATION_ERROR', `Invalid namespace format: ${opts.namespace}`);
+        fmt.error('VALIDATION_ERROR', namespaceError(opts.namespace));
         return;
       }
 
@@ -92,8 +98,8 @@ export function registerIngestCommand(prog: Command): void {
         existingNodes.map((n) => [n.title.toLowerCase().trim(), n]),
       );
 
-      // Graph diff
-      const diff = computeNodeDiff(extraction.proposed_nodes, existingNodes, existingByTitle);
+      // Graph diff (pass sourceId so section nodes use source-scoped matching)
+      const diff = computeNodeDiff(extraction.proposed_nodes, existingNodes, existingByTitle, sourceId);
 
       const now = new Date().toISOString();
       let nodesCreated = 0;
@@ -109,7 +115,6 @@ export function registerIngestCommand(prog: Command): void {
           title: proposed.title,
           body: proposed.body ?? null,
           sources: [sourceId],
-          confidence: proposed.confidence,
           authority: auth.username,
           last_confirmed_at: now,
         });
@@ -124,7 +129,6 @@ export function registerIngestCommand(prog: Command): void {
       for (const toUpdate of diff.toUpdate) {
         const result = await store.updateNode(toUpdate.existingId, {
           body: toUpdate.body ?? null,
-          confidence: toUpdate.confidence,
         });
         if (result.data) {
           titleToId.set(toUpdate.title, toUpdate.existingId);
@@ -147,11 +151,12 @@ export function registerIngestCommand(prog: Command): void {
         });
       }
 
-      // Create edges
+      // Create edges (agent-proposed)
       let edgesCreated = 0;
       for (const proposed of extraction.proposed_edges) {
         const fromId = titleToId.get(proposed.from_title);
-        const toId = titleToId.get(proposed.to_title);
+        // Resolve target: cross-graph edge (to_id) takes priority over intra-doc (to_title)
+        const toId = proposed.to_id ?? (proposed.to_title ? titleToId.get(proposed.to_title) : undefined);
         if (!fromId || !toId || fromId === toId) continue;
 
         const result = await store.createEdge({
@@ -169,6 +174,65 @@ export function registerIngestCommand(prog: Command): void {
             await store.updateNode(toId, { last_confirmed_at: now });
           }
         }
+      }
+
+      // Create a graph node for the source document itself
+      const sourceTitle = basename(sourcePath).replace(/\.[^.]+$/, '');
+      let sourceNodeId: string | undefined;
+      const existingSource = existingNodes.find(
+        (n) => n.type === 'source' && n.title.toLowerCase() === sourceTitle.toLowerCase(),
+      );
+      if (existingSource) {
+        sourceNodeId = existingSource.id;
+      } else {
+        const srcResult = await store.createNode({
+          namespace: opts.namespace,
+          type: 'source',
+          title: sourceTitle,
+          body: `Source document: ${sourcePath}`,
+          sources: [sourceId],
+          authority: auth.username,
+          last_confirmed_at: now,
+        });
+        if (srcResult.data) {
+          sourceNodeId = srcResult.data.id;
+          titleToId.set(sourceTitle, sourceNodeId);
+          nodesCreated++;
+          await renderWikiPage(srcResult.data, opts.namespace);
+        }
+      }
+
+      // Auto-create derived_from edges: every node → source graph node
+      if (sourceNodeId) {
+        for (const [, nodeId] of titleToId) {
+          if (nodeId === sourceNodeId) continue;
+          await store.createEdge({
+            from_node: nodeId,
+            to_node: sourceNodeId,
+            type: 'derived_from',
+            weight: 1.0,
+            authored_by: auth.username,
+            namespace: opts.namespace,
+          });
+          edgesCreated++;
+        }
+      }
+
+      // Auto-create extends edges for section parent → child hierarchy
+      for (const proposed of extraction.proposed_nodes) {
+        if (proposed.type !== 'section' || !proposed.parent_section_title) continue;
+        const childId = titleToId.get(proposed.title);
+        const parentId = titleToId.get(proposed.parent_section_title);
+        if (!childId || !parentId || childId === parentId) continue;
+        await store.createEdge({
+          from_node: childId,
+          to_node: parentId,
+          type: 'extends',
+          weight: 1.0,
+          authored_by: auth.username,
+          namespace: opts.namespace,
+        });
+        edgesCreated++;
       }
 
       const wikiPagesRendered = nodesCreated + nodesUpdated;

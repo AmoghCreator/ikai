@@ -1,11 +1,13 @@
 {
-  "name": "@ikai/vscode-extension",
+  "name": "ikai",
+  "publisher": "ikai",
   "version": "0.1.0",
   "description": "IKAI VS Code Extension — graph visualization and Copilot integration",
   "main": "./dist/extension.js",
   "scripts": {
     "build": "node esbuild.mjs",
     "vscode:prepublish": "pnpm run build",
+    "package": "pnpm run build && vsce package --no-dependencies --allow-missing-repository",
     "lint": "eslint src/ --ext .ts",
     "test": "vitest run"
   },
@@ -38,14 +40,38 @@
       {
         "name": "ikai_get_node",
         "displayName": "Get IKAI Node",
+        "modelDescription": "Retrieves a single node from the IKAI knowledge graph by its ID. Returns the node title, body, type, namespace, and all connected edge IDs.",
         "description": "Retrieve a node from the IKAI knowledge graph by ID"
       },
       {
         "name": "ikai_get_context",
         "displayName": "Get IKAI Context",
+        "modelDescription": "Assembles an optimal context window of related nodes from the IKAI knowledge graph starting from a given node ID. Use this to gather relevant background knowledge before answering a question.",
         "description": "Assemble optimal context nodes from the knowledge graph"
       }
     ],
+    "configuration": {
+      "title": "IKAI",
+      "properties": {
+        "ikai.defaultNamespace": {
+          "type": "string",
+          "default": "",
+          "description": "Default namespace to use for the IKAI graph panel (e.g. @username/project).",
+          "pattern": "^@[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+$",
+          "patternErrorMessage": "Must be in the format @username/project"
+        },
+        "ikai.cliPath": {
+          "type": "string",
+          "default": "",
+          "description": "Absolute path to the ikai CLI binary. Leave empty to auto-detect (~/.local/bin/ikai or PATH)."
+        },
+        "ikai.graphRefreshInterval": {
+          "type": "number",
+          "default": 10000,
+          "description": "Graph auto-refresh interval in milliseconds."
+        }
+      }
+    },
     "chatParticipants": [
       {
         "id": "ikai.assistant",

@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { OutputFormatter } from '../output/formatter.js';
 import { requireAuth } from '../auth/token.js';
-import { isValidNamespace } from '../schema/validation.js';
+import { isValidNamespace, namespaceError } from '../schema/validation.js';
 import { computeSnapshotDiff } from '../graph/diff.js';
 import { getStore } from '../index.js';
 import { program } from '../index.js';
@@ -18,7 +18,7 @@ export function registerFederationCommands(prog: Command): void {
       const auth = requireAuth();
 
       if (!isValidNamespace(namespace)) {
-        fmt.error('VALIDATION_ERROR', `Invalid namespace format: ${namespace}`);
+        fmt.error('VALIDATION_ERROR', namespaceError(namespace));
         return;
       }
 
@@ -36,7 +36,7 @@ export function registerFederationCommands(prog: Command): void {
       const auth = requireAuth();
 
       if (!isValidNamespace(namespace)) {
-        fmt.error('VALIDATION_ERROR', `Invalid namespace format: ${namespace}`);
+        fmt.error('VALIDATION_ERROR', namespaceError(namespace));
         return;
       }
 

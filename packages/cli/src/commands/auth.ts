@@ -1,8 +1,27 @@
 import { Command } from 'commander';
 import { createClient } from '@supabase/supabase-js';
+import { createHmac } from 'crypto';
 import { OutputFormatter } from '../output/formatter.js';
 import { saveAuth, clearAuth, loadAuth } from '../auth/token.js';
 import { getConfig } from '../config.js';
+
+const SUPABASE_LOCAL_JWT_SECRET = 'super-secret-jwt-token-with-at-least-32-characters-long';
+
+function makeDevJwt(username: string): string {
+  const b64 = (obj: object) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const header = b64({ alg: 'HS256', typ: 'JWT' });
+  const payload = b64({
+    iss: 'supabase-demo',
+    role: 'authenticated',
+    sub: '00000000-0000-0000-0000-000000000001',
+    preferred_username: username,
+    exp: 9999999999,
+  });
+  const sig = createHmac('sha256', SUPABASE_LOCAL_JWT_SECRET)
+    .update(`${header}.${payload}`)
+    .digest('base64url');
+  return `${header}.${payload}.${sig}`;
+}
 
 export function registerAuthCommands(program: Command): void {
   const auth = program.command('auth').description('Authentication commands');
@@ -11,9 +30,25 @@ export function registerAuthCommands(program: Command): void {
     .command('login')
     .description('Authenticate with GitHub or Google via Supabase OAuth')
     .option('--provider <provider>', 'OAuth provider (github | google)', 'github')
-    .action(async (opts: { provider: string }) => {
+    .option('--dev [username]', 'Write a local dev token without OAuth (local testing only)')
+    .action(async (opts: { provider: string; dev?: string | boolean }) => {
       const fmt = new OutputFormatter(false);
-      const config = getConfig();
+
+      if (opts.dev !== undefined) {
+        const username = typeof opts.dev === 'string' && opts.dev ? opts.dev : 'devuser';
+        const { saveAuth } = await import('../auth/token.js');
+        saveAuth({
+          access_token: makeDevJwt(username),
+          refresh_token: 'dev-refresh',
+          provider: 'dev',
+          username,
+          namespace_root: `@${username}`,
+        });
+        fmt.success({ message: `Logged in as @${username} (dev mode, JWT signed with local Supabase secret).` });
+        return;
+      }
+
+      const config = await getConfig();
       const supabase = createClient(config.supabaseUrl, config.supabaseAnonKey);
 
       const provider = opts.provider === 'google' ? 'google' : 'github';

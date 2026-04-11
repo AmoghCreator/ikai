@@ -25,7 +25,6 @@ describe('Supabase migrations smoke test', () => {
     const sql = readFileSync(join(migrationsDir, '0001_nodes.sql'), 'utf-8');
     expect(sql).toContain('last_confirmed_at');
     expect(sql).toContain('namespace');
-    expect(sql).toContain('confidence');
     expect(sql).toContain('authority');
   });
 

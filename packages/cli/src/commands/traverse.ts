@@ -6,6 +6,10 @@ import { bfs } from '../graph/bfs.js';
 import { dfs } from '../graph/dfs.js';
 import { khop } from '../graph/khop.js';
 import { shortestPath } from '../graph/shortest-path.js';
+import { dijkstra } from '../graph/dijkstra.js';
+import { allSimplePaths } from '../graph/all-paths.js';
+import { lowestCommonAncestors } from '../graph/lca.js';
+import { reachability } from '../graph/reachability.js';
 import { getStore } from '../index.js';
 import { program } from '../index.js';
 
@@ -13,12 +17,24 @@ export function registerTraverseCommands(prog: Command): void {
   // ── traverse ────────────────────────────────────────────────────────────────
   prog
     .command('traverse <node-id>')
-    .description('Run a graph traversal algorithm from a node')
-    .requiredOption('--algo <algo>', 'Algorithm: bfs|dfs|khop|shortest-path')
-    .option('--depth <n>', 'Max traversal depth', '3')
+    .description(
+      'Run a graph traversal algorithm from a node\n\n' +
+      'Algorithms:\n' +
+      '  bfs            Breadth-first search (--depth, --direction)\n' +
+      '  dfs            Depth-first search (--depth, --direction)\n' +
+      '  khop           K-hop expansion frontier (--k, bidirectional)\n' +
+      '  shortest-path  Unweighted shortest path via bidirectional BFS (--to required)\n' +
+      '  dijkstra       Weighted shortest path using edge weights inverted as cost (--to, --direction)\n' +
+      '  all-paths      All simple paths up to --depth hops, up to --limit paths (--to required)\n' +
+      '  lca            Lowest common ancestors of two nodes via inbound BFS (--to required)\n' +
+      '  reachable      Check if target node is reachable (--to required)\n',
+    )
+    .requiredOption('--algo <algo>', 'Algorithm: bfs|dfs|khop|shortest-path|dijkstra|all-paths|lca|reachable')
+    .option('--depth <n>', 'Max traversal depth / path length', '3')
     .option('--direction <dir>', 'Direction: inbound|outbound|both', 'both')
     .option('--k <n>', 'Hop count for khop', '2')
-    .option('--to <node-id>', 'Target node for shortest-path')
+    .option('--to <node-id>', 'Target node (required for shortest-path, dijkstra, all-paths, lca, reachable)')
+    .option('--limit <n>', 'Max paths to return for all-paths', '10')
     .option('--namespace <ns>', 'Namespace to traverse')
     .option('--json', 'Output as JSON')
     .action(async (nodeId: string, opts: {
@@ -27,6 +43,7 @@ export function registerTraverseCommands(prog: Command): void {
       direction: string;
       k: string;
       to?: string;
+      limit: string;
       namespace?: string;
       json?: boolean;
     }) => {
@@ -79,8 +96,83 @@ export function registerTraverseCommands(prog: Command): void {
           result = sp;
           break;
         }
+        case 'dijkstra': {
+          if (!opts.to) {
+            fmt.error('VALIDATION_ERROR', '--to is required for dijkstra algorithm');
+            return;
+          }
+          const dp = dijkstra(adj, nodeId, opts.to, dir);
+          if (!dp) {
+            fmt.error('NODE_NOT_FOUND', `No path found between ${nodeId} and ${opts.to}`);
+            return;
+          }
+          fmt.success({
+            algorithm: opts.algo,
+            origin: nodeId,
+            target: opts.to,
+            total_weight: dp.total_weight,
+            nodes: dp.nodes,
+            edges: dp.edges,
+            total_nodes: dp.nodes.length,
+            total_edges: dp.edges.length,
+          });
+          return;
+        }
+        case 'all-paths': {
+          if (!opts.to) {
+            fmt.error('VALIDATION_ERROR', '--to is required for all-paths algorithm');
+            return;
+          }
+          const maxPaths = parseInt(opts.limit ?? '10', 10);
+          const paths = allSimplePaths(adj, nodeId, opts.to, depth, maxPaths, dir);
+          fmt.success({
+            algorithm: opts.algo,
+            origin: nodeId,
+            target: opts.to,
+            depth,
+            total_paths: paths.length,
+            paths: paths.map((p, i) => ({
+              path_index: i,
+              total_weight: p.total_weight,
+              nodes: p.nodes,
+              edges: p.edges,
+            })),
+          });
+          return;
+        }
+        case 'lca': {
+          if (!opts.to) {
+            fmt.error('VALIDATION_ERROR', '--to is required for lca algorithm');
+            return;
+          }
+          const lcas = lowestCommonAncestors(adj, nodeId, opts.to);
+          fmt.success({
+            algorithm: opts.algo,
+            node_a: nodeId,
+            node_b: opts.to,
+            total_lcas: lcas.length,
+            ancestors: lcas,
+          });
+          return;
+        }
+        case 'reachable': {
+          if (!opts.to) {
+            fmt.error('VALIDATION_ERROR', '--to is required for reachable algorithm');
+            return;
+          }
+          const r = reachability(adj, nodeId, opts.to, dir);
+          fmt.success({
+            algorithm: opts.algo,
+            from: nodeId,
+            to: opts.to,
+            reachable: r.reachable,
+            distance: r.distance,
+            path: r.path,
+          });
+          return;
+        }
         default:
-          fmt.error('VALIDATION_ERROR', `Unknown algorithm: ${opts.algo}. Use bfs|dfs|khop|shortest-path`);
+          fmt.error('VALIDATION_ERROR', `Unknown algorithm: ${opts.algo}. Use bfs|dfs|khop|shortest-path|dijkstra|all-paths|lca|reachable`);
           return;
       }
 
@@ -216,7 +308,6 @@ export function registerTraverseCommands(prog: Command): void {
           type: node.type,
           namespace: node.namespace,
           body: node.body,
-          confidence: node.confidence,
           last_confirmed_at: node.last_confirmed_at,
         },
         outgoing_edges: (edgesFrom.data ?? []).slice(0, 10),

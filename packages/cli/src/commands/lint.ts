@@ -54,7 +54,7 @@ export function registerLintCommand(prog: Command): void {
       // Build issues array per contract
       const issues: Array<Record<string, unknown>> = [
         ...orphans.map((o) => ({ type: 'orphan', node_id: o.node_id, title: o.title, suggestion: o.suggestion })),
-        ...stale.map((s) => ({ type: 'stale', node_id: s.node_id, confidence: s.confidence, days_since_update: s.days_since_update })),
+        ...stale.map((s) => ({ type: 'stale', node_id: s.node_id, days_since_update: s.days_since_update })),
         ...cycles.map((c) => ({ type: 'cycle', nodes: c, severity: 'critical' })),
         ...contradictions,
         ...missingBacklinks.map((m) => ({ type: 'missing_backlink', from: m.from, to: m.to, suggested_type: m.suggested_type })),
@@ -74,7 +74,7 @@ export function registerLintCommand(prog: Command): void {
         // Suggest questions for stale nodes
         result['suggested_questions'] = stale.slice(0, 5).map((s) => {
           const node = nodes.find((n) => n.id === s.node_id);
-          return node ? `Is "${node.title}" still accurate? Confidence has decayed to ${s.confidence}.` : '';
+          return node ? `Is "${node.title}" still accurate? Last confirmed ${s.days_since_update} days ago.` : '';
         }).filter(Boolean);
       }
 

@@ -25,7 +25,11 @@ export function registerRenderCommands(prog: Command): void {
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
 
       if (opts.all) {
-        const namespace = opts.namespace ?? auth.namespace_root + '/default';
+        if (!opts.namespace && !auth.namespace_root) {
+          fmt.error('VALIDATION_ERROR', 'No active namespace. Pass --namespace <ns> or run ikai mount first.');
+          return;
+        }
+        const namespace = opts.namespace ?? auth.namespace_root;
         const nodesResult = await store.listNodesByNamespace(namespace);
         if (!nodesResult.data) {
           fmt.error(nodesResult.error?.code ?? 'UNKNOWN', nodesResult.error?.message ?? 'No nodes');

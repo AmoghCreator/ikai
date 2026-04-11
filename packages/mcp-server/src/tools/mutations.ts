@@ -52,18 +52,16 @@ export function registerMutationTools(server: McpServer): void {
 
   server.tool(
     'ikai_update_node',
-    "Update a node's mutable fields (title, body, confidence).",
+    "Update a node's mutable fields (title, body).",
     {
       id: z.string().describe('Node UUID'),
       title: z.string().optional(),
       body: z.string().optional(),
-      confidence: z.number().min(0).max(1).optional(),
     },
     async (params) => {
       const args = ['update', 'node', params.id];
       if (params.title) args.push('--title', params.title);
       if (params.body) args.push('--body', params.body);
-      if (params.confidence !== undefined) args.push('--confidence', String(params.confidence));
       return runCli(args);
     },
   );

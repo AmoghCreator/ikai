@@ -37,17 +37,24 @@ export function computeTitleSimilarity(a: string, b: string): number {
 /**
  * Find dedup candidates from existing nodes by title similarity.
  * Returns candidates with similarity > 0.5, ranked by similarity descending.
+ * Section nodes are exempt — generic headings legitimately recur across sources.
  */
 export async function findDedupCandidates(
   namespace: string,
   proposedTitle: string,
   existingNodes: Node[],
   threshold: number = 0.5,
+  proposedType?: Node['type'],
 ): Promise<DedupCandidate[]> {
+  // Section nodes are unique to their source document — skip dedup entirely.
+  if (proposedType === 'section') return [];
+
   const candidates: DedupCandidate[] = [];
 
   for (const node of existingNodes) {
     if (node.namespace !== namespace) continue;
+    // Never flag existing section nodes as dedup candidates for non-section proposals.
+    if (node.type === 'section') continue;
     const sim = computeTitleSimilarity(proposedTitle, node.title);
     if (sim >= threshold) {
       candidates.push({

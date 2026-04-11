@@ -28,7 +28,6 @@ describe('RLS bypass security test (T101 / SC-005)', () => {
         title: 'Unauthorized injection',
         body: 'This should be rejected by RLS',
         sources: [],
-        confidence: 1.0,
         authority: 'attacker',
         last_confirmed_at: new Date().toISOString(),
       });
