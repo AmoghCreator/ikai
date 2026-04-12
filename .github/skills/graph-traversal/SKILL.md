@@ -161,10 +161,10 @@ if (result === null) {
 - **Disconnected nodes**: If `startId` is not in `adj.nodeMap`, all algorithms return `{ nodes: [], edges: [] }` silently. The traverse command formats this as "Node not found" before calling the algorithm; do not swallow this silently in lower layers.
 - **`maxDepth = 0`**: Returns only the start node itself (hop=0) with no edges. Valid for single-node "context" queries. BFS and DFS both handle this correctly by checking `current.hop >= maxDepth` before enqueueing neighbours.
 - **Bidirectional edge traversal duplication**: When `direction = 'both'`, an edge between A and B may be encountered twice (once from A's outEdges and once from B's inEdges). All algorithms deduplicate via `edgeSet` — the edge appears exactly once in `resultEdges`.
-- **Very large graphs** (`maxDepth` uncapped): The store limits namespace size but there is no algorithm-level node count cap. For the MCP tool interface, always apply a reasonable `maxDepth` (≤5) to avoid O(n) scans over the full namespace graph.
+- **Very large graphs** (`maxDepth` uncapped): The store limits namespace size but there is no algorithm-level node count cap. Always apply a reasonable `maxDepth` (≤5) to avoid O(n) scans over the full namespace graph.
 
 ## Common Pitfalls
 
 - **Using `updated_at` instead of `last_confirmed_at` for staleness** — stale detection uses `last_confirmed_at` (`packages/cli/src/lint/stale.ts`). These are different timestamps. `updated_at` reflects any field change; `last_confirmed_at` reflects when a human or agent explicitly confirmed the node's accuracy.
-- **Building adjacency from stale local cache** — if you build the adjacency list from the local DuckDB projection and the projection is not synced, traversal will miss nodes added since last sync. Always call `ikai mount --sync` before traversal in CI contexts.
+- **Building adjacency from stale local cache** — if you build the adjacency list from a stale graph.json and the projection is not synced, traversal will miss nodes added since last sync. Always run `ikai lint --sync` before traversal in CI contexts.
 - **Passing `direction = 'both'` when the user asked for "dependencies"** — "what depends on X" is `'inbound'`, "what X depends on" is `'outbound'`. Using `'both'` returns the full neighbourhood rather than a directional dependency chain.

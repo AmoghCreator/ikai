@@ -1,5 +1,9 @@
 import { CloudStore } from './cloud.js';
 import { LocalStore } from './local.js';
+import { findNamespaceRoot } from '../local/namespace-config.js';
+import { readNamespaceRegistry } from '../local/namespace-registry.js';
+import { join } from 'path';
+import { existsSync } from 'fs';
 import type {
   Node,
   Edge,
@@ -31,9 +35,45 @@ export class StoreRouter {
     this.local = local;
   }
 
-  async init(): Promise<void> {
+  async init(opts?: { graphJsonPath?: string }): Promise<void> {
     await this.local.connect();
+
+    // Load all locally-registered namespaces into DuckDB.
+    // If a specific path was provided (e.g. for tests), use only that.
+    if (opts?.graphJsonPath) {
+      await this.local.loadFromGraphJson(opts.graphJsonPath);
+    } else {
+      await this.loadAllLocalNamespaces();
+    }
+
     this._cloudReachable = await this.cloud.isReachable();
+  }
+
+  /**
+   * Load graph.json for every namespace listed in ~/.ikai-data/namespace-registry.json.
+   * Also loads the CWD namespace if it exists but was not registered.
+   */
+  private async loadAllLocalNamespaces(): Promise<void> {
+    const loaded = new Set<string>();
+
+    // Registry-based namespaces (all machines know about)
+    const registry = readNamespaceRegistry();
+    for (const [, entry] of Object.entries(registry)) {
+      const gjPath = join(entry.path, '.ikai', 'graph.json');
+      if (existsSync(gjPath) && !loaded.has(gjPath)) {
+        await this.local.loadFromGraphJson(gjPath);
+        loaded.add(gjPath);
+      }
+    }
+
+    // CWD namespace as fallback (covers un-registered or in-progress inits)
+    const cwdRoot = findNamespaceRoot();
+    if (cwdRoot) {
+      const gjPath = join(cwdRoot, '.ikai', 'graph.json');
+      if (existsSync(gjPath) && !loaded.has(gjPath)) {
+        await this.local.loadFromGraphJson(gjPath);
+      }
+    }
   }
 
   get isOnline(): boolean {
@@ -98,17 +138,28 @@ export class StoreRouter {
   }
 
   async listAllNodes(): Promise<StoreResult<Node[]>> {
-    if (this._cloudReachable) {
-      return this.cloud.listAllNodes();
-    }
-    return this.local.listAllNodes();
+    const local = await this.local.listAllNodes();
+    const localNodes = local.data ?? [];
+    if (!this._cloudReachable) return { data: localNodes, error: null };
+
+    const cloud = await this.cloud.listAllNodes();
+    const cloudNodes = cloud.data ?? [];
+
+    // Merge: local-only nodes (not in cloud's namespace set) + all cloud nodes.
+    const cloudNamespaces = new Set(cloudNodes.map((n) => n.namespace));
+    const localOnly = localNodes.filter((n) => !cloudNamespaces.has(n.namespace));
+    return { data: [...cloudNodes, ...localOnly], error: null };
   }
 
   async listNamespaces(): Promise<StoreResult<string[]>> {
-    if (this._cloudReachable) {
-      return this.cloud.listNamespaces();
-    }
-    return this.local.listNamespaces();
+    const local = await this.local.listNamespaces();
+    const localNs = local.data ?? [];
+    if (!this._cloudReachable) return { data: localNs, error: null };
+
+    const cloud = await this.cloud.listNamespaces();
+    const cloudNs = cloud.data ?? [];
+    const merged = [...new Set([...cloudNs, ...localNs])].sort();
+    return { data: merged, error: null };
   }
 
   async findNodesByTitle(namespace: string, title: string): Promise<StoreResult<Node[]>> {
@@ -159,6 +210,12 @@ export class StoreRouter {
     return result;
   }
 
+  async deleteNamespace(namespace: string): Promise<StoreResult<{ deletedNodes: number; deletedEdges: number }>> {
+    await this.local.deleteNamespace(namespace);
+    if (!this._cloudReachable) return this.offlineError();
+    return this.cloud.deleteNamespace(namespace);
+  }
+
   async listEdgesFromNode(nodeId: string): Promise<StoreResult<Edge[]>> {
     return this.local.listEdgesFromNode(nodeId);
   }
@@ -172,10 +229,17 @@ export class StoreRouter {
   }
 
   async listAllEdges(): Promise<StoreResult<Edge[]>> {
-    if (this._cloudReachable) {
-      return this.cloud.listAllEdges();
-    }
-    return this.local.listAllEdges();
+    const local = await this.local.listAllEdges();
+    const localEdges = local.data ?? [];
+    if (!this._cloudReachable) return { data: localEdges, error: null };
+
+    const cloud = await this.cloud.listAllEdges();
+    const cloudEdges = cloud.data ?? [];
+
+    // Mirror the node merge: include edges for local-only namespaces.
+    const cloudNamespaces = new Set(cloudEdges.map((e) => e.namespace));
+    const localOnly = localEdges.filter((e) => !cloudNamespaces.has(e.namespace));
+    return { data: [...cloudEdges, ...localOnly], error: null };
   }
 
   // ── Namespace Grants ────────────────────────────────────────────────────────

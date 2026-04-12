@@ -18,11 +18,12 @@ function writeContextFile(namespace: string): void {
 export function registerMountCommand(prog: Command): void {
   prog
     .command('mount')
-    .description('Pull namespaces from .ikai-context.yaml into local DuckDB projection')
+    .description('[DEPRECATED] Use `ikai init` (new namespace) or `ikai clone` (existing remote namespace)')
     .option('--context <yaml-path>', 'Path to .ikai-context.yaml')
     .option('--namespace <ns>', 'Mount a single namespace directly (bypasses context file)')
     .option('--json', 'Output as JSON')
     .action(async (opts: { context?: string; namespace?: string; json?: boolean }) => {
+      process.stderr.write('Warning: `ikai mount` is deprecated. Use `ikai init` (new namespace) or `ikai clone` (existing remote namespace).\n\n');
       const fmt = new OutputFormatter(opts.json ?? false);
       requireAuth();
 

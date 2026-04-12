@@ -190,6 +190,16 @@ export class CloudStore {
     return { data: { deletedCount: count ?? 0 }, error: null };
   }
 
+  async deleteNamespace(namespace: string): Promise<StoreResult<{ deletedNodes: number; deletedEdges: number }>> {
+    const { error: edgesError, count: edgesCount } = await this.client
+      .from('edges').delete({ count: 'exact' }).eq('namespace', namespace);
+    if (edgesError) return { data: null, error: mapError(edgesError) };
+    const { error: nodesError, count: nodesCount } = await this.client
+      .from('nodes').delete({ count: 'exact' }).eq('namespace', namespace);
+    if (nodesError) return { data: null, error: mapError(nodesError) };
+    return { data: { deletedNodes: nodesCount ?? 0, deletedEdges: edgesCount ?? 0 }, error: null };
+  }
+
   async listEdgesFromNode(nodeId: string): Promise<StoreResult<Edge[]>> {
     const { data, error } = await this.client.from('edges').select('*').eq('from_node', nodeId);
     if (error) return { data: null, error: mapError(error) };

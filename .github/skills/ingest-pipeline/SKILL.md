@@ -19,7 +19,7 @@ description: "Supporting reference skill. REQUIRED when implementing or debuggin
 - Graph traversal algorithms (use the graph-traversal skill)
 - Cloud API schema migrations (`packages/cloud-api/migrations/`)
 - Authentication or namespace authority enforcement (`packages/cli/src/auth/`)
-- VS Code extension or MCP server code
+- VS Code extension code
 
 ## Core Knowledge
 

@@ -1,12 +1,28 @@
 import { Command } from 'commander';
+import { randomUUID } from 'crypto';
+import { join } from 'path';
 import { OutputFormatter } from '../output/formatter.js';
-import { requireAuth } from '../auth/token.js';
+import { requireAuth, loadAuth } from '../auth/token.js';
 import { checkAuthority, isWriteAllowed } from '../auth/authority.js';
 import { createProposal } from '../auth/proposals.js';
 import { isValidNamespace, isValidUuid, namespaceError } from '../schema/validation.js';
-import type { NodeType } from '../schema/types.js';
+import type { NodeType, EdgeType, NodeFile, EdgeRef } from '../schema/types.js';
 import { getStore } from '../index.js';
 import { program } from '../index.js';
+import {
+  findNamespaceRoot,
+  readNamespaceConfig,
+  readGraphIndex,
+  writeGraphIndex,
+  upsertNodeEntry,
+  addEdgeEntry,
+  deterministicEdgeId,
+  writeNodeFile,
+  readNodeFile,
+  resolveNodeFilename,
+  computeContentHash,
+  nodeRelativePath,
+} from '../local/index.js';
 
 export function registerAddCommands(prog: Command): void {
   const add = prog.command('add').description('Add nodes or edges to the knowledge graph');
@@ -17,23 +33,18 @@ export function registerAddCommands(prog: Command): void {
     .description('Create a single knowledge node')
     .requiredOption('--title <title>', 'Node title')
     .requiredOption('--type <type>', 'Node type: concept|entity|claim|source|question|synthesis')
-    .requiredOption('--namespace <ns>', 'Target namespace (e.g. @alice/research)')
+    .option('--namespace <ns>', 'Target namespace (defaults to local .ikai/config.yaml)')
     .option('--body <md>', 'Markdown body content')
     .option('--json', 'Output as JSON')
     .action(async (opts: {
       title: string;
       type: string;
-      namespace: string;
+      namespace?: string;
       body?: string;
       json?: boolean;
     }) => {
       const fmt = new OutputFormatter(opts.json ?? false);
-      const auth = requireAuth();
 
-      if (!isValidNamespace(opts.namespace)) {
-        fmt.error('VALIDATION_ERROR', namespaceError(opts.namespace));
-        return;
-      }
       const validTypes: NodeType[] = ['concept', 'entity', 'claim', 'source', 'question', 'synthesis', 'section'];
       if (!validTypes.includes(opts.type as NodeType)) {
         fmt.error('VALIDATION_ERROR', `Invalid type: ${opts.type}. Valid: ${validTypes.join('|')}`);
@@ -44,23 +55,89 @@ export function registerAddCommands(prog: Command): void {
         return;
       }
 
+      // Try local-first: detect namespace root
+      const nsRoot = findNamespaceRoot();
+      if (nsRoot) {
+        const config = readNamespaceConfig(nsRoot);
+        const namespace = opts.namespace ?? config.namespace;
+        const auth = loadAuth();
+        const authority = auth?.username ?? 'local';
+        const now = new Date().toISOString();
+        const id = randomUUID();
+
+        const node: NodeFile = {
+          id,
+          type: opts.type as NodeType,
+          namespace,
+          authority,
+          sources: [],
+          edges: [],
+          last_confirmed_at: now,
+          created_at: now,
+          updated_at: now,
+          title: opts.title.trim(),
+          body: opts.body ? `# ${opts.title.trim()}\n\n${opts.body}` : `# ${opts.title.trim()}\n`,
+          filePath: '', // set below
+        };
+
+        const nodesDir = join(nsRoot, 'nodes');
+        const filename = resolveNodeFilename(opts.title.trim(), nodesDir);
+        const filePath = join(nodesDir, filename);
+        node.filePath = filePath;
+
+        writeNodeFile(filePath, node);
+
+        // Update graph.json
+        const ikaiDir = join(nsRoot, '.ikai');
+        const index = readGraphIndex(ikaiDir);
+        const hash = computeContentHash(filePath);
+        upsertNodeEntry(index, {
+          id,
+          title: opts.title.trim(),
+          type: opts.type as NodeType,
+          file: nodeRelativePath(filePath, nsRoot),
+          body: node.body,
+          content_hash: hash,
+          sources: [],
+          authority,
+          last_confirmed_at: now,
+          created_at: now,
+          updated_at: now,
+        });
+        writeGraphIndex(ikaiDir, index);
+
+        fmt.success({
+          node: { id, namespace, type: opts.type, title: opts.title.trim() },
+        });
+        return;
+      }
+
+      // Fallback: cloud store (backward compat)
+      const auth = requireAuth();
+      const namespace = opts.namespace;
+      if (!namespace) {
+        fmt.error('VALIDATION_ERROR', 'No namespace detected. Run from inside a namespace dir or pass --namespace.');
+        return;
+      }
+      if (!isValidNamespace(namespace)) {
+        fmt.error('VALIDATION_ERROR', namespaceError(namespace));
+        return;
+      }
+
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
 
-      const tier = await checkAuthority(store, auth.username, opts.namespace);
+      const tier = await checkAuthority(store, auth.username, namespace);
       if (!isWriteAllowed(tier)) {
-        // For DENIED: no write at all
         if (tier === 'DENIED') {
-          fmt.error('NAMESPACE_DENIED', `No access to namespace ${opts.namespace}`);
+          fmt.error('NAMESPACE_DENIED', `No access to namespace ${namespace}`);
           return;
         }
-        // READ_ONLY: create proposal
-        const now = new Date().toISOString();
         const proposal = await createProposal(
           store,
           auth.username,
           auth.namespace_root + '/proposals',
-          opts.namespace,
+          namespace,
           { title: opts.title, type: opts.type as NodeType, body: opts.body ?? null },
           `Add node "${opts.title}"`,
         );
@@ -70,7 +147,7 @@ export function registerAddCommands(prog: Command): void {
 
       const now = new Date().toISOString();
       const result = await store.createNode({
-        namespace: opts.namespace,
+        namespace,
         type: opts.type as NodeType,
         title: opts.title.trim(),
         body: opts.body ?? null,
@@ -86,7 +163,7 @@ export function registerAddCommands(prog: Command): void {
 
       await store.appendLog({
         operation: 'add_node',
-        namespace: opts.namespace,
+        namespace,
         target_id: result.data.id,
         actor: auth.username,
         payload: { title: opts.title, type: opts.type },
@@ -119,7 +196,6 @@ export function registerAddCommands(prog: Command): void {
       json?: boolean;
     }) => {
       const fmt = new OutputFormatter(opts.json ?? false);
-      const auth = requireAuth();
 
       if (!isValidUuid(opts.from)) {
         fmt.error('VALIDATION_ERROR', `Invalid from node ID: ${opts.from}`);
@@ -146,10 +222,66 @@ export function registerAddCommands(prog: Command): void {
         return;
       }
 
+      // Try local-first
+      const nsRoot = findNamespaceRoot();
+      if (nsRoot) {
+        const ikaiDir = join(nsRoot, '.ikai');
+        const index = readGraphIndex(ikaiDir);
+
+        // Find the source node file to add edge to its frontmatter
+        const fromEntry = index.nodes.find((n) => n.id === opts.from);
+        if (!fromEntry) {
+          fmt.error('NODE_NOT_FOUND', `Source node ${opts.from} not found in local graph`);
+          return;
+        }
+
+        const fromFilePath = join(nsRoot, fromEntry.file);
+        const fromNode = readNodeFile(fromFilePath);
+
+        // Add edge to frontmatter
+        const newEdge: EdgeRef = {
+          to: opts.to,
+          type: opts.type as EdgeType,
+          weight,
+        };
+        fromNode.edges.push(newEdge);
+        fromNode.updated_at = new Date().toISOString();
+        writeNodeFile(fromFilePath, fromNode);
+
+        // Update graph.json
+        const edgeId = deterministicEdgeId(opts.from, opts.to, opts.type as EdgeType);
+        addEdgeEntry(index, {
+          id: edgeId,
+          from: opts.from,
+          to: opts.to,
+          type: opts.type as EdgeType,
+          weight,
+        });
+
+        // Update content hash for source node
+        const hash = computeContentHash(fromFilePath);
+        const nodeIdx = index.nodes.findIndex((n) => n.id === opts.from);
+        if (nodeIdx >= 0) {
+          const nodeEntry = index.nodes[nodeIdx];
+          if (nodeEntry) {
+            nodeEntry.content_hash = hash;
+            nodeEntry.updated_at = fromNode.updated_at;
+          }
+        }
+
+        writeGraphIndex(ikaiDir, index);
+
+        fmt.success({
+          edge: { id: edgeId, from: opts.from, to: opts.to, type: opts.type },
+        });
+        return;
+      }
+
+      // Fallback: cloud store
+      const auth = requireAuth();
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
 
-      // Check that from and to nodes exist, get their namespaces
       const fromNode = await store.getNode(opts.from);
       if (!fromNode.data) {
         fmt.error('NODE_NOT_FOUND', `Source node ${opts.from} not found`);
@@ -165,7 +297,7 @@ export function registerAddCommands(prog: Command): void {
       const result = await store.createEdge({
         from_node: opts.from,
         to_node: opts.to,
-        type: opts.type as import('../schema/types.js').EdgeType,
+        type: opts.type as EdgeType,
         weight,
         authored_by: auth.username,
         namespace: fromNode.data.namespace,
@@ -176,7 +308,6 @@ export function registerAddCommands(prog: Command): void {
         return;
       }
 
-      // If edge type is supports or derived_from, update last_confirmed_at on target node — T027
       if (opts.type === 'supports' || opts.type === 'derived_from') {
         await store.updateNode(opts.to, { last_confirmed_at: new Date().toISOString() });
       }

@@ -36,6 +36,7 @@ export function registerTraverseCommands(prog: Command): void {
     .option('--to <node-id>', 'Target node (required for shortest-path, dijkstra, all-paths, lca, reachable)')
     .option('--limit <n>', 'Max paths to return for all-paths', '10')
     .option('--namespace <ns>', 'Namespace to traverse')
+    .option('--remote', 'Query remote store directly instead of local data')
     .option('--json', 'Output as JSON')
     .action(async (nodeId: string, opts: {
       algo: string;
@@ -45,6 +46,7 @@ export function registerTraverseCommands(prog: Command): void {
       to?: string;
       limit: string;
       namespace?: string;
+      remote?: boolean;
       json?: boolean;
     }) => {
       const fmt = new OutputFormatter(opts.json ?? false);
@@ -52,6 +54,10 @@ export function registerTraverseCommands(prog: Command): void {
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
+      if (opts.remote && !store.isOnline) {
+        fmt.error('OFFLINE', 'Remote store is not reachable');
+        return;
+      }
 
       const nodeResult = await store.getNode(nodeId);
       if (!nodeResult.data) {

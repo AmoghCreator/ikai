@@ -41,15 +41,20 @@ function parseContextYaml(content: string): IkaiContext {
 }
 
 /**
- * Walk up the directory tree from cwd to find .ikai-context.yaml
+ * Walk up the directory tree from cwd to find namespace context.
+ * Prefers .ikai/config.yaml (new local-first format); falls back to .ikai-context.yaml (legacy).
  */
 export function findContextFile(startDir?: string): string | null {
   let dir = resolve(startDir ?? process.cwd());
   const root = parse(dir).root;
 
   while (true) {
-    const candidate = join(dir, CONTEXT_FILENAME);
-    if (existsSync(candidate)) return candidate;
+    // Prefer new local-first config
+    const newConfig = join(dir, '.ikai', 'config.yaml');
+    if (existsSync(newConfig)) return newConfig;
+    // Fall back to legacy context file
+    const legacy = join(dir, CONTEXT_FILENAME);
+    if (existsSync(legacy)) return legacy;
     const parent = dirname(dir);
     if (parent === dir || dir === root) break;
     dir = parent;
@@ -68,6 +73,17 @@ export function loadContextFile(filePath?: string): IkaiContext | null {
   if (!path) return null;
   try {
     const content = readFileSync(path, 'utf-8');
+    // Detect if this is the new .ikai/config.yaml format
+    if (path.endsWith('config.yaml') && content.includes('namespace:')) {
+      const ns = content.match(/^namespace:\s*(.+)$/m)?.[1]?.trim();
+      if (ns) {
+        return { mount_namespaces: [ns], readonly_namespaces: [] };
+      }
+    }
+    // Legacy format or fallback
+    if (path.endsWith(CONTEXT_FILENAME)) {
+      process.stderr.write(`Warning: .ikai-context.yaml is deprecated. Use \`ikai init\` to create a local namespace.\n`);
+    }
     return parseContextYaml(content);
   } catch {
     return null;

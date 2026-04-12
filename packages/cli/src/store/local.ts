@@ -1,7 +1,7 @@
 import { DuckDBInstance } from '@duckdb/node-api';
 import { homedir } from 'os';
 import { join } from 'path';
-import { mkdirSync } from 'fs';
+import { mkdirSync, readFileSync, existsSync } from 'fs';
 import type {
   Node,
   Edge,
@@ -13,6 +13,7 @@ import type {
   CreateRawSourceInput,
   UpdateNodeInput,
   StoreResult,
+  GraphIndex,
 } from '../schema/types.js';
 import { STORE_ERROR_CODES } from '../schema/types.js';
 
@@ -211,6 +212,16 @@ export class LocalStore {
       await this.run('DELETE FROM edges WHERE from_node = ? OR to_node = ?', [id, id]);
       await this.run('DELETE FROM nodes WHERE id = ?', [id]);
       return { data: { deletedCount: 1 }, error: null };
+    } catch (err) {
+      return { data: null, error: { code: STORE_ERROR_CODES.UNKNOWN, message: String(err) } };
+    }
+  }
+
+  async deleteNamespace(namespace: string): Promise<StoreResult<{ deletedNodes: number; deletedEdges: number }>> {
+    try {
+      await this.run('DELETE FROM edges WHERE namespace = ?', [namespace]);
+      await this.run('DELETE FROM nodes WHERE namespace = ?', [namespace]);
+      return { data: { deletedNodes: 0, deletedEdges: 0 }, error: null };
     } catch (err) {
       return { data: null, error: { code: STORE_ERROR_CODES.UNKNOWN, message: String(err) } };
     }
@@ -534,6 +545,64 @@ export class LocalStore {
       ingested_by: row['ingested_by']!,
       created_at: row['created_at']!,
     };
+  }
+
+  /**
+   * Load nodes and edges from a local .ikai/graph.json into DuckDB.
+   * Clears existing data for the namespace and bulk-inserts from the index.
+   */
+  async loadFromGraphJson(graphJsonPath: string): Promise<void> {
+    if (!existsSync(graphJsonPath)) return;
+    const raw = readFileSync(graphJsonPath, 'utf-8');
+    const index: GraphIndex = JSON.parse(raw);
+    const ns = index.namespace;
+
+    // Clear existing data for this namespace
+    await this.run('DELETE FROM edges WHERE namespace = ?', [ns]);
+    await this.run('DELETE FROM nodes WHERE namespace = ?', [ns]);
+
+    const now = this.now();
+    for (const entry of index.nodes) {
+      await this.run(
+        `INSERT INTO nodes (id, namespace, type, title, body, sources, authority, last_confirmed_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           type = excluded.type, title = excluded.title, body = excluded.body,
+           sources = excluded.sources, authority = excluded.authority,
+           last_confirmed_at = excluded.last_confirmed_at, updated_at = excluded.updated_at`,
+        [
+          entry.id,
+          ns,
+          entry.type ?? 'claim',
+          entry.title,
+          entry.body ?? '',
+          JSON.stringify(entry.sources ?? []),
+          entry.authority ?? 'human',
+          entry.last_confirmed_at ?? now,
+          entry.created_at ?? now,
+          entry.updated_at ?? now,
+        ],
+      );
+    }
+
+    for (const edge of index.edges) {
+      await this.run(
+        `INSERT INTO edges (id, from_node, to_node, type, weight, authored_by, namespace, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           type = excluded.type, weight = excluded.weight`,
+        [
+          edge.id,
+          edge.from,
+          edge.to,
+          edge.type ?? 'related_to',
+          edge.weight ?? 0.5,
+          'human',
+          ns,
+          now,
+        ],
+      );
+    }
   }
 
   async close(): Promise<void> {

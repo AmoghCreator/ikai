@@ -12,8 +12,9 @@ export function registerHubsCommand(prog: Command): void {
     .description('Top nodes by degree centrality and PageRank in a namespace')
     .requiredOption('--namespace <ns>', 'Namespace to analyze')
     .option('--limit <n>', 'Number of hubs to return', '20')
+    .option('--remote', 'Query remote store directly')
     .option('--json', 'Output as JSON')
-    .action(async (opts: { namespace: string; limit: string; json?: boolean }) => {
+    .action(async (opts: { namespace: string; limit: string; remote?: boolean; json?: boolean }) => {
       const fmt = new OutputFormatter(opts.json ?? false);
       requireAuth();
 
@@ -24,6 +25,10 @@ export function registerHubsCommand(prog: Command): void {
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
+      if (opts.remote && !store.isOnline) {
+        fmt.error('OFFLINE', 'Remote store is not reachable');
+        return;
+      }
 
       const [nodesResult, edgesResult] = await Promise.all([
         store.listNodesByNamespace(opts.namespace),

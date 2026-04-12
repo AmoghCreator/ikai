@@ -9,12 +9,31 @@ const CONTEXT_FILENAME = '.ikai-context.yaml';
 
 /**
  * Mirror of CLI's findContextFile + first mount_namespace extraction.
- * Walks up from startDir looking for .ikai-context.yaml.
+ * Walks up from startDir looking for .ikai/config.yaml (new) or .ikai-context.yaml (legacy).
  */
 function detectNamespaceFromContextFile(startDir: string): string | null {
   let dir = resolve(startDir);
   const root = parsePath(dir).root;
   while (true) {
+    // Prefer new local-first config
+    const newConfig = join(dir, '.ikai', 'config.yaml');
+    if (existsSync(newConfig)) {
+      log(`Found .ikai/config.yaml at: ${newConfig}`);
+      try {
+        const content = readFileSync(newConfig, 'utf-8');
+        let ns = content.match(/^namespace:\s*(.+)$/m)?.[1]?.trim();
+        if (ns) {
+          if ((ns.startsWith('"') && ns.endsWith('"')) || (ns.startsWith("'") && ns.endsWith("'"))) {
+            ns = ns.slice(1, -1);
+          }
+          return ns;
+        }
+        log(`.ikai/config.yaml found but no namespace entry`);
+      } catch (err) {
+        log(`Failed to read ${newConfig}: ${String(err)}`);
+      }
+    }
+    // Fall back to legacy context file
     const candidate = join(dir, CONTEXT_FILENAME);
     if (existsSync(candidate)) {
       log(`Found ${CONTEXT_FILENAME} at: ${candidate}`);
@@ -45,7 +64,7 @@ function detectNamespaceFromContextFile(startDir: string): string | null {
     if (parent === dir || dir === root) break;
     dir = parent;
   }
-  log(`No ${CONTEXT_FILENAME} found walking up from: ${startDir}`);
+  log(`No namespace config found walking up from: ${startDir}`);
   return null;
 }
 

@@ -1,6 +1,6 @@
 # ikai — Federated Knowledge Graph for AI Agents
 
-A local-first knowledge graph you own, query from the CLI, expose to AI agents via MCP, and visualize in VS Code. Nodes and edges live in DuckDB on your machine and sync to Supabase as the cloud-canonical store.
+A local-first knowledge graph you own, query from the CLI, and visualize in VS Code. Nodes and edges live in Markdown files on your machine and sync to Supabase as the optional cloud store.
 
 ---
 
@@ -14,10 +14,9 @@ A local-first knowledge graph you own, query from the CLI, expose to AI agents v
 6. [First Steps](#first-steps)
 7. [Core Commands](#core-commands)
 8. [Cloud API](#cloud-api)
-9. [MCP Server](#mcp-server)
-10. [VS Code Extension](#vs-code-extension)
-11. [Running Tests](#running-tests)
-12. [Project Structure](#project-structure)
+9. [VS Code Extension](#vs-code-extension)
+10. [Running Tests](#running-tests)
+11. [Project Structure](#project-structure)
 13. [Architecture at a Glance](#architecture-at-a-glance)
 
 ---
@@ -169,7 +168,17 @@ The symlink is live — after any rebuild (`pnpm --filter @ikai/cli build`) the 
 
 ## First Steps
 
-### 1. Authenticate
+### 1. Initialize a namespace
+
+```bash
+# Create a local namespace (creates .ikai/ + nodes/ directories)
+ikai init my-notes
+
+# Or initialize in the current directory
+cd my-project && ikai init .
+```
+
+### 2. Authenticate (optional — required only for remote sync)
 
 ```bash
 # Log in via GitHub OAuth (opens a URL in your terminal)
@@ -179,23 +188,19 @@ ikai auth login --provider github
 ikai auth status --json
 ```
 
-After pasting the OAuth URL in your browser, Supabase writes a session token to `~/.ikai-data/auth.json`.
-
-### 2. Add your first node
+### 3. Add your first node
 
 ```bash
 ikai add node \
   --title "TypeScript generics" \
   --type concept \
-  --namespace "@yourname/notes" \
   --body "Generic types provide reusable abstractions." \
   --json
 ```
 
-### 3. Add an edge
+### 4. Add an edge
 
 ```bash
-# Namespace is inferred from the source node — no --namespace needed
 ikai add edge \
   --from <node-id-1> \
   --to   <node-id-2> \
@@ -205,7 +210,18 @@ ikai add edge \
 
 Valid edge types: `contradicts`, `supports`, `defines`, `extends`, `derived_from`, `mentions`, `proposes_change_to`.
 
-### 4. Traverse the graph
+### 5. Check status and sync
+
+```bash
+# See local changes
+ikai status
+
+# Push to remote (requires auth + remote configured)
+ikai remote add prod https://your-supabase.co <anon-key>
+ikai push
+```
+
+### 6. Traverse the graph
 
 ```bash
 # BFS from a node, 2 hops
@@ -322,76 +338,6 @@ The migration test suite at `packages/cloud-api/tests/migrations.test.ts` valida
 
 ---
 
-## MCP Server
-
-The MCP server is a thin stdio adapter that lets AI agents (Claude, Cursor, Copilot, etc.) call ikai commands as tools.
-
-### Build and run
-
-```bash
-pnpm --filter @ikai/mcp-server build
-
-# Run the MCP server (connects via stdio)
-node packages/mcp-server/dist/index.js
-```
-
-### Connect to Claude Desktop
-
-Add to your `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or the equivalent on Linux (`~/.config/claude/config.json`):
-
-```json
-{
-  "mcpServers": {
-    "ikai": {
-      "command": "node",
-      "args": ["/absolute/path/to/ikai/packages/mcp-server/dist/index.js"],
-      "env": {
-        "SUPABASE_URL": "http://127.0.0.1:54321",
-        "SUPABASE_ANON_KEY": "eyJ..."
-      }
-    }
-  }
-}
-```
-
-### Available MCP tools
-
-**Mutation tools:**
-
-| Tool                 | Description                                                             |
-| -------------------- | ----------------------------------------------------------------------- |
-| `ikai_ingest`      | Ingest a raw source document (extracts entities, claims, relationships) |
-| `ikai_add_node`    | Create a single knowledge node                                          |
-| `ikai_add_edge`    | Create a typed relationship between two nodes                           |
-| `ikai_update_node` | Update a node's mutable fields (title, body)                            |
-| `ikai_remove`      | Delete a node or edge (node removal cascades to connected edges)        |
-
-**Traversal tools:**
-
-| Tool              | Description                                                |
-| ----------------- | ---------------------------------------------------------- |
-| `ikai_traverse` | BFS/DFS/k-hop/shortest-path traversal from a node          |
-| `ikai_parents`  | Get parent nodes (incoming edges) for provenance           |
-| `ikai_children` | Get child nodes (outgoing edges)                           |
-| `ikai_hubs`     | Top hub nodes in a namespace by PageRank/degree centrality |
-| `ikai_explain`  | Node summary: body, provenance, top neighbors              |
-| `ikai_context`  | Assemble optimal node set for LLM prompt context           |
-
-**Maintenance tools:**
-
-| Tool             | Description                                          |
-| ---------------- | ---------------------------------------------------- |
-| `ikai_lint`    | Run health check (orphans, stale, cycles, backlinks) |
-| `ikai_render`  | Regenerate wiki pages from graph state               |
-| `ikai_sync`    | Pull updates from subscribed namespaces              |
-| `ikai_publish` | Publish a namespace to the subscriptions registry    |
-
-### MCP resource
-
-The `ikai_index` resource (`ikai://index`) exposes your wiki index (`~/.ikai-data/wiki/index.md`) to the model. This is a **resource**, not a tool — models can read it for context but don't call it like a tool.
-
----
-
 ## VS Code Extension
 
 ### Development mode
@@ -439,8 +385,6 @@ npx vitest --config vitest.config.ts
 | Path                                                | What it tests                                |
 | --------------------------------------------------- | -------------------------------------------- |
 | `tests/contract/cli-output-shapes.test.ts`        | All `--json` output shapes match contracts |
-| `tests/contract/mcp-schema-validation.test.ts`    | MCP tool parameter schemas                   |
-| `tests/contract/mcp-tools.test.ts`                | MCP tool registration correctness            |
 | `tests/contract/graph-algorithms.test.ts`         | BFS, DFS, k-hop, shortest-path, topo-sort    |
 | `tests/contract/dedup.test.ts`                    | Title similarity dedup logic                 |
 | `tests/contract/dedup-rate.test.ts`               | < 5% false-negative rate on duplicate pairs  |
@@ -455,15 +399,53 @@ npx vitest --config vitest.config.ts
 
 ## Resetting Local Data
 
-All local state lives in `~/.ikai-data/`. A full reset clears the DuckDB projection cache, rendered wiki pages, and the operation log. Auth credentials and Supabase connection config are preserved.
+Data now lives in **two places**:
+
+| Location | Contents | Source of truth? |
+|---|---|---|
+| `~/.ikai-data/` | `graph.db` (DuckDB cache), `auth.json`, `remotes.json`, `namespace-registry.json` | No — derived/config |
+| `<namespace-dir>/.ikai/` | `graph.json`, `config.yaml`, `sources/` | **Yes** |
+| `<namespace-dir>/nodes/` | One `.md` file per node | **Yes** |
+
+The canonical data is the `.md` files + `graph.json` inside each namespace directory. DuckDB (`~/.ikai-data/graph.db`) is a query cache loaded from `graph.json` at runtime — it can always be regenerated.
+
+### Clear the DuckDB cache only (safe — rebuilt on next command)
 
 ```bash
-# Clear local graph, wiki, and log — safe to run at any time
-rm -f ~/.ikai-data/graph.db \
-       ~/.ikai-data/log.md && \
-rm -rf ~/.ikai-data/wiki && \
-mkdir -p ~/.ikai-data/wiki
+rm -f ~/.ikai-data/graph.db
 ```
+
+### Clear all global ikai data (keeps namespace directories intact)
+
+```bash
+# Removes DuckDB cache, namespace registry, and remotes config
+# Does NOT touch your namespace directories or .md files
+rm -f ~/.ikai-data/graph.db \
+       ~/.ikai-data/namespace-registry.json \
+       ~/.ikai-data/remotes.json
+```
+
+### Delete a specific namespace entirely
+
+```bash
+# Remove the namespace directory (all .md files + graph.json)
+rm -rf /path/to/my-notes
+
+# The registry entry becomes stale — clean it by re-running:
+ikai namespaces   # shows "(missing)" for the deleted path
+```
+
+### Complete wipe (nuclear)
+
+```bash
+# 1. Delete all namespace directories you created
+rm -rf /path/to/my-notes /path/to/other-ns
+
+# 2. Delete all global ikai state
+rm -rf ~/.ikai-data
+```
+
+> **Auth and remotes are also in `~/.ikai-data/`** — a complete wipe logs you out and removes all remote configs. Re-run `ikai auth login` and `ikai remote add` afterwards.
 
 To also reset the cloud (Supabase) side, truncate the tables in your Supabase instance:
 
@@ -472,14 +454,12 @@ To also reset the cloud (Supabase) side, truncate the tables in your Supabase in
 TRUNCATE nodes, edges, raw_sources, operation_log CASCADE;
 ```
 
-Or if using a local Supabase instance, reset it entirely:
+Or if using a local Supabase instance:
 
 ```bash
 # Drops and recreates all tables — destructive
 pnpm --filter @ikai/cloud-api db:reset
 ```
-
-> **What is NOT cleared**: `~/.ikai-data/auth.json` (OAuth token) and `~/.ikai-data/config.json` (Supabase URL + key). Delete those manually if you need a complete wipe.
 
 ---
 
@@ -496,14 +476,15 @@ ikai/
 │   │       ├── graph/           Traversal algorithms (BFS, DFS, k-hop, shortest-path, ...)
 │   │       ├── analysis/        Advanced analysis (betweenness, community, SCC, link-prediction)
 │   │       ├── ingest/          Document ingestion pipeline + title dedup
+│   │       ├── local/           Local-first file operations (node-file, graph-index, namespace)
+│   │       ├── sync/            Push/pull/clone sync logic + diff engine
 │   │       ├── render/          Wiki page + index + log renderers
 │   │       ├── lint/            Orphan, stale, backlink, cycle detectors
 │   │       ├── auth/            OAuth token storage + namespace authority tiers
 │   │       └── output/          --json / human formatter
-│   ├── mcp-server/              Thin stdio MCP adapter — calls ikai CLI
 │   ├── vscode-extension/        Graph panel + LM tools + @ikai chat participant
 │   └── cloud-api/               Supabase schema — SQL-only, no build step
-│       ├── migrations/          Supabase SQL migrations (0001–0004)
+│       ├── migrations/          Supabase SQL migrations (0001–0005)
 │       └── tests/               Migration schema validation tests
 ├── tests/
 │   ├── contract/                Output shape + algorithm + security tests
@@ -526,30 +507,41 @@ ikai/
 User / AI Agent
       │
       ├── CLI (ikai ...)              ← primary interface, owns all logic
-      ├── MCP Server (stdio)          ← thin wrapper: tool call → ikai <cmd> --json
       └── VS Code Extension           ← visualization only, reads CLI --json output
                 │
                 ▼
          StoreRouter
          ┌─────────────────────────────┐
-         │  Write: cloud first         │
-         │  Read:  local first         │
-         │  Offline: read-only         │
+         │  Local namespace detected:  │
+         │    reads .ikai/graph.json   │
+         │    loads into DuckDB cache  │
+         │  No namespace / push/pull:  │
+         │    uses Supabase (optional) │
          └──────┬──────────────────────┘
                 │
-        ┌───────┴────────┐
-        ▼                ▼
-   Supabase           DuckDB
-  (cloud store)   (~/.ikai-data/graph.db)
-  PostgreSQL +     local projection cache
-  Row-Level
-  Security
+        ┌───────┴────────────────┐
+        ▼                        ▼
+  nodes/*.md              Supabase (optional)
+  .ikai/graph.json        cloud canonical store
+  ← source of truth       PostgreSQL + RLS
+        │
+        ▼
+     DuckDB
+  (~/.ikai-data/graph.db)
+  query cache — rebuilt
+  from graph.json at runtime
 ```
 
-Local data lives at `~/.ikai-data/`:
+Local data lives in two places:
 
-- `graph.db` — DuckDB projection cache
-- `wiki/` — rendered markdown wiki pages
-- `wiki/index.md` — node title index
-- `wiki/log.md` — append-only operation log
+**Global** (`~/.ikai-data/`):
+- `graph.db` — DuckDB query cache (loaded from `graph.json` at runtime, safe to delete)
+- `namespace-registry.json` — index of all locally cloned namespaces
+- `remotes.json` — named Supabase connections (mode 600)
 - `auth.json` — stored OAuth tokens (mode 600)
+
+**Per-namespace** (`<namespace-dir>/`):
+- `.ikai/graph.json` — canonical node/edge index (**source of truth**)
+- `.ikai/config.yaml` — namespace name, remote, sync timestamps
+- `.ikai/sources/` — raw ingested files
+- `nodes/*.md` — one Markdown file per node (**source of truth**)

@@ -26,17 +26,17 @@ description: "REQUIRED for running an ikai maintenance session. Use when health-
 
 **Step 0 — Detect the active namespace (MANDATORY — do not skip)**
 
-Before doing anything else, determine the active namespace from the workspace. Read `.ikai-context.yaml` in the current workspace root (or walk up the directory tree to find it). The first entry under `mount_namespaces:` is the active namespace.
+Before doing anything else, determine the active namespace from the workspace. Read `.ikai/config.yaml` in the current workspace root (or walk up the directory tree to find it). The `namespace:` field is the active namespace.
 
 ```bash
-# Read .ikai-context.yaml from the workspace root — no CLI command needed, just read the file
+# Read .ikai/config.yaml from the workspace root — no CLI command needed, just read the file
 # Example content:
 # mount_namespaces:
 #   - @devuser/karpgist   ← this is the active namespace
 # readonly_namespaces: []
 ```
 
-**Never guess or invent the namespace. Never default to `@owner/project`.** If `.ikai-context.yaml` is missing, ask the developer to run `ikai mount --namespace <ns>` in their project directory first.
+**Never guess or invent the namespace. Never default to `@owner/project`.** If `.ikai/config.yaml` is missing, ask the developer to run `ikai init <name>` in their project directory first.
 
 All subsequent commands that require `--namespace` MUST use the namespace discovered in this step.
 

@@ -1,10 +1,18 @@
 import { Command } from 'commander';
+import { join } from 'path';
 import { OutputFormatter } from '../output/formatter.js';
-import { requireAuth } from '../auth/token.js';
+import { requireAuth, loadAuth } from '../auth/token.js';
 import { renderWikiPage } from '../render/wiki.js';
 import { regenerateIndex } from '../render/index.js';
 import { getStore } from '../index.js';
 import { program } from '../index.js';
+import {
+  findNamespaceRoot,
+  readNamespaceConfig,
+  readGraphIndex,
+  rebuildGraphIndex,
+  writeGraphIndex,
+} from '../local/index.js';
 
 export function registerRenderCommands(prog: Command): void {
   prog
@@ -19,8 +27,28 @@ export function registerRenderCommands(prog: Command): void {
       json?: boolean;
     }) => {
       const fmt = new OutputFormatter(opts.json ?? false);
-      const auth = requireAuth();
 
+      // Try local-first: rebuild graph.json from nodes/*.md
+      const nsRoot = findNamespaceRoot();
+      if (nsRoot && (opts.all || !nodeId)) {
+        const config = readNamespaceConfig(nsRoot);
+        const namespace = opts.namespace ?? config.namespace;
+        const ikaiDir = join(nsRoot, '.ikai');
+
+        // Rebuild graph.json from .md files
+        const index = rebuildGraphIndex(nsRoot, namespace);
+        writeGraphIndex(ikaiDir, index);
+
+        fmt.success({
+          rendered_pages: index.nodes.length,
+          namespace,
+          graph_json_rebuilt: true,
+        });
+        return;
+      }
+
+      // Fallback: cloud store
+      const auth = requireAuth();
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
 
@@ -45,7 +73,6 @@ export function registerRenderCommands(prog: Command): void {
           rendered++;
         }
 
-        // Regenerate index
         const byNs = new Map([[namespace, nodesResult.data]]);
         await regenerateIndex(byNs);
 

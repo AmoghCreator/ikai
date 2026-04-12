@@ -26,17 +26,17 @@ Execute these steps in order. The agent handles all file I/O — the developer o
 
 **Step 0 — Detect the active namespace, then verify format and mount status**
 
-Before doing anything else, determine the active namespace from the workspace. Read `.ikai-context.yaml` in the current workspace root (or walk up the directory tree to find it). The first entry under `mount_namespaces:` is the active namespace.
+Before doing anything else, determine the active namespace from the workspace. Read `.ikai/config.yaml` in the current workspace root (or walk up the directory tree to find it). The `namespace:` field is the active namespace.
 
 ```bash
-# Read .ikai-context.yaml from the workspace root — no CLI command needed, just read the file
+# Read .ikai/config.yaml from the workspace root — no CLI command needed, just read the file
 # Example content:
 # mount_namespaces:
 #   - @devuser/karpgist   ← this is the active namespace
 # readonly_namespaces: []
 ```
 
-**Never guess or invent the namespace. Never default to `@owner/project`.** If `.ikai-context.yaml` is missing, run `ikai mount --namespace <ns>` (the developer must confirm `<ns>`) — this creates the file and mounts the namespace in one step.
+**Never guess or invent the namespace. Never default to `@owner/project`.** If `.ikai/config.yaml` is missing, run `ikai init <name>` (the developer must confirm `<name>`) — this creates the namespace directory and config in one step.
 
 Once detected, use that namespace for ALL subsequent commands. Then verify format and mount status:
 
@@ -45,7 +45,7 @@ Namespaces must be fully lowercase: `@owner/project` (e.g. `@devuser/karpgist`).
 ```bash
 ikai graph --status --namespace @owner/project
 ```
-If the namespace is not mounted, run `ikai mount --namespace @owner/project` first.
+If the namespace is not initialized, run `ikai init <name>` first.
 
 **Step 1 — Produce the extraction JSON**
 
@@ -192,7 +192,7 @@ Before running `ikai ingest`, verify the namespace is mounted and uses the corre
 ```bash
 ikai graph --status --namespace @owner/project
 ```
-If no namespace is active, run `ikai mount --namespace @owner/project` first. Never ingest into an unmounted namespace.
+If no namespace is active, run `ikai init <name>` first. Never ingest into an uninitialized namespace.
 
 ### What ikai ingest Produces
 
@@ -225,7 +225,7 @@ A quick reference for commands used in the ingest workflow.
 
 ```bash
 ikai graph --status --namespace @owner/project   # verify namespace is mounted
-ikai mount --namespace @owner/project            # mount (and create .ikai-context.yaml)
+ikai init my-project                             # initialize namespace (creates .ikai/config.yaml)
 ```
 
 ### Ingest
@@ -233,7 +233,7 @@ ikai mount --namespace @owner/project            # mount (and create .ikai-conte
 ```bash
 ikai ingest <file> --namespace <ns> --extracted <json>
   # <file>       — path to the raw source document
-  # --namespace  — target namespace (from .ikai-context.yaml)
+  # --namespace  — target namespace (from .ikai/config.yaml)
   # --extracted  — path to the agent-produced extraction JSON
   # --json       — machine-readable output
 ```

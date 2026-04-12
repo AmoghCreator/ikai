@@ -9,8 +9,10 @@ export function registerSearchCommand(prog: Command): void {
     .command('search <query>')
     .description('Search nodes across all namespaces by keyword (title and body)')
     .option('--limit <n>', 'Maximum number of results to return', '30')
+    .option('--namespace <ns>', 'Filter results to a specific namespace')
+    .option('--remote', 'Query remote store directly')
     .option('--json', 'Output as JSON')
-    .action(async (query: string, opts: { limit: string; json?: boolean }) => {
+    .action(async (query: string, opts: { limit: string; namespace?: string; remote?: boolean; json?: boolean }) => {
       const fmt = new OutputFormatter(opts.json ?? false);
       requireAuth();
 
@@ -18,6 +20,10 @@ export function registerSearchCommand(prog: Command): void {
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
+      if (opts.remote && !store.isOnline) {
+        fmt.error('OFFLINE', 'Remote store is not reachable');
+        return;
+      }
 
       const result = await store.searchNodes(query, limit);
       if (result.error) {
@@ -25,7 +31,10 @@ export function registerSearchCommand(prog: Command): void {
         return;
       }
 
-      const nodes = result.data ?? [];
+      let nodes = result.data ?? [];
+      if (opts.namespace) {
+        nodes = nodes.filter((n) => n.namespace === opts.namespace);
+      }
 
       if (opts.json) {
         fmt.success({ query, count: nodes.length, nodes });

@@ -32,10 +32,12 @@ function resolveCliPath(): string {
  */
 export async function runIkaiCli(args: string[]): Promise<CliResult> {
   const cliPath = resolveCliPath();
+  const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   return new Promise((resolve) => {
     const child = spawn(cliPath, [...args, '--json'], {
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: true,
+      ...(cwd ? { cwd } : {}),
     });
 
     let stdout = '';

@@ -1,9 +1,21 @@
 import { Command } from 'commander';
+import { join } from 'path';
 import { OutputFormatter } from '../output/formatter.js';
-import { requireAuth } from '../auth/token.js';
+import { requireAuth, loadAuth } from '../auth/token.js';
 import { checkAuthority, isWriteAllowed } from '../auth/authority.js';
 import { getStore } from '../index.js';
 import { program } from '../index.js';
+import {
+  findNamespaceRoot,
+  readGraphIndex,
+  writeGraphIndex,
+  upsertNodeEntry,
+  readNodeFile,
+  writeNodeFile,
+  computeContentHash,
+  resolveNodeFilename,
+  nodeRelativePath,
+} from '../local/index.js';
 
 export function registerUpdateCommands(prog: Command): void {
   const update = prog.command('update').description('Update nodes in the knowledge graph');
@@ -20,8 +32,79 @@ export function registerUpdateCommands(prog: Command): void {
       json?: boolean;
     }) => {
       const fmt = new OutputFormatter(opts.json ?? false);
-      const auth = requireAuth();
 
+      if (opts.title !== undefined && !opts.title.trim()) {
+        fmt.error('VALIDATION_ERROR', 'Title must be non-empty');
+        return;
+      }
+      if (opts.title === undefined && opts.body === undefined) {
+        fmt.error('VALIDATION_ERROR', 'No update fields provided. Use --title or --body.');
+        return;
+      }
+
+      // Try local-first
+      const nsRoot = findNamespaceRoot();
+      if (nsRoot) {
+        const ikaiDir = join(nsRoot, '.ikai');
+        const index = readGraphIndex(ikaiDir);
+        const entry = index.nodes.find((n) => n.id === id);
+        if (!entry) {
+          fmt.error('NODE_NOT_FOUND', `Node ${id} not found in local graph`);
+          return;
+        }
+
+        const filePath = join(nsRoot, entry.file);
+        const node = readNodeFile(filePath);
+        const now = new Date().toISOString();
+
+        if (opts.title !== undefined) {
+          node.title = opts.title.trim();
+          // Update H1 heading in body
+          node.body = node.body.replace(/^#\s+.+$/m, `# ${node.title}`) || `# ${node.title}\n`;
+        }
+        if (opts.body !== undefined) {
+          // Replace body content below the H1 heading
+          const h1Match = node.body.match(/^#\s+.+$/m);
+          node.body = h1Match ? `${h1Match[0]}\n\n${opts.body}` : `# ${node.title}\n\n${opts.body}`;
+        }
+        node.updated_at = now;
+
+        // Handle title change → rename file
+        let newFilePath = filePath;
+        if (opts.title !== undefined) {
+          const nodesDir = join(nsRoot, 'nodes');
+          const newFilename = resolveNodeFilename(node.title, nodesDir, filePath);
+          newFilePath = join(nodesDir, newFilename);
+          if (newFilePath !== filePath) {
+            const { unlinkSync } = await import('fs');
+            writeNodeFile(newFilePath, node);
+            unlinkSync(filePath);
+            node.filePath = newFilePath;
+          } else {
+            writeNodeFile(filePath, node);
+          }
+        } else {
+          writeNodeFile(filePath, node);
+        }
+
+        // Update graph.json
+        const hash = computeContentHash(newFilePath);
+        upsertNodeEntry(index, {
+          ...entry,
+          title: node.title,
+          body: node.body,
+          content_hash: hash,
+          updated_at: now,
+          file: nodeRelativePath(newFilePath, nsRoot),
+        });
+        writeGraphIndex(ikaiDir, index);
+
+        fmt.success({ node: { id, updated_at: now } });
+        return;
+      }
+
+      // Fallback: cloud store
+      const auth = requireAuth();
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
 
@@ -37,22 +120,11 @@ export function registerUpdateCommands(prog: Command): void {
         return;
       }
 
-      const update: Record<string, unknown> = {};
-      if (opts.title !== undefined) {
-        if (!opts.title.trim()) {
-          fmt.error('VALIDATION_ERROR', 'Title must be non-empty');
-          return;
-        }
-        update['title'] = opts.title.trim();
-      }
-      if (opts.body !== undefined) update['body'] = opts.body;
+      const updatePayload: Record<string, unknown> = {};
+      if (opts.title !== undefined) updatePayload['title'] = opts.title.trim();
+      if (opts.body !== undefined) updatePayload['body'] = opts.body;
 
-      if (Object.keys(update).length === 0) {
-        fmt.error('VALIDATION_ERROR', 'No update fields provided. Use --title or --body.');
-        return;
-      }
-
-      const result = await store.updateNode(id, update as import('../schema/types.js').UpdateNodeInput);
+      const result = await store.updateNode(id, updatePayload as import('../schema/types.js').UpdateNodeInput);
       if (!result.data) {
         fmt.error(result.error?.code ?? 'UNKNOWN', result.error?.message ?? 'Unknown error');
         return;
@@ -63,14 +135,9 @@ export function registerUpdateCommands(prog: Command): void {
         namespace: nodeResult.data.namespace,
         target_id: id,
         actor: auth.username,
-        payload: update,
+        payload: updatePayload,
       });
 
-      fmt.success({
-        node: {
-          id: result.data.id,
-          updated_at: result.data.updated_at,
-        },
-      });
+      fmt.success({ node: { id: result.data.id, updated_at: result.data.updated_at } });
     });
 }

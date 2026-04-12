@@ -23,10 +23,6 @@ describe('Setup verification (T097)', () => {
     expect(existsSync(join(repoRoot, 'packages/cli/package.json'))).toBe(true);
   });
 
-  it('packages/mcp-server/package.json exists', () => {
-    expect(existsSync(join(repoRoot, 'packages/mcp-server/package.json'))).toBe(true);
-  });
-
   it('packages/cloud-api/migrations/0004_rls.sql exists', () => {
     expect(existsSync(join(repoRoot, 'packages/cloud-api/migrations/0004_rls.sql'))).toBe(true);
   });

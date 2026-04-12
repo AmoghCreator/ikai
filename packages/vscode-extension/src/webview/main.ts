@@ -72,75 +72,44 @@ const SOURCE_HULL_PALETTE = [
   '#c2185b', '#546e7a', '#00897b', '#5c6bc0', '#ef6c00',
 ];
 
-/** Compute groups: each source node → set of node ids derived from it (+ itself).
- *  Fallback: if no source nodes / derived_from edges, use connected components
- *  via extends edges to infer document clusters. */
+/** Compute groups: BFS from each source node through all visible edges.
+ *  Every non-source node reachable from a source is included in that source's group.
+ *  Nodes are only claimed by the first source that reaches them (no overlapping clouds). */
 function computeSourceGroups(nodes: N[]): Map<string, { sourceTitle: string; nodeIds: Set<string> }> {
   const nodeSet = new Set(nodes.map(n => n.id));
   const nodeMap = new Map(nodes.map(n => [n.id, n]));
-
-  // Strategy 1: source nodes + derived_from edges
   const sourceNodes = nodes.filter(n => n.type === 'source');
-  if (sourceNodes.length > 0) {
-    const groups = new Map<string, { sourceTitle: string; nodeIds: Set<string> }>();
-    for (const src of sourceNodes) {
-      groups.set(src.id, { sourceTitle: src.title, nodeIds: new Set([src.id]) });
-    }
-    for (const e of fullData.edges) {
-      if (e.type === 'derived_from' && groups.has(e.to) && nodeSet.has(e.from)) {
-        groups.get(e.to)!.nodeIds.add(e.from);
-      }
-    }
-    for (const [k, v] of groups) {
-      if (v.nodeIds.size < 2) groups.delete(k);
-    }
-    if (groups.size > 0) return groups;
-  }
+  if (sourceNodes.length === 0) return new Map();
 
-  // Strategy 2: connected components via extends/supports/defines edges
+  // Build undirected adjacency from all visible edges
   const adj = new Map<string, Set<string>>();
   for (const n of nodes) adj.set(n.id, new Set());
   for (const e of fullData.edges) {
-    if ((e.type === 'extends' || e.type === 'supports' || e.type === 'defines' || e.type === 'derived_from')
-        && nodeSet.has(e.from) && nodeSet.has(e.to)) {
+    if (nodeSet.has(e.from) && nodeSet.has(e.to)) {
       adj.get(e.from)!.add(e.to);
       adj.get(e.to)!.add(e.from);
     }
   }
 
-  const visited = new Set<string>();
   const groups = new Map<string, { sourceTitle: string; nodeIds: Set<string> }>();
+  const claimed = new Set<string>();
 
-  for (const n of nodes) {
-    if (visited.has(n.id)) continue;
-    // BFS to find connected component
-    const component = new Set<string>();
-    const queue = [n.id];
+  for (const src of sourceNodes) {
+    if (claimed.has(src.id)) continue;
+    const nodeIds = new Set<string>([src.id]);
+    claimed.add(src.id);
+    const queue = [src.id];
     while (queue.length) {
-      const curr = queue.pop()!;
-      if (visited.has(curr)) continue;
-      visited.add(curr);
-      component.add(curr);
+      const curr = queue.shift()!;
       for (const neighbor of (adj.get(curr) ?? [])) {
-        if (!visited.has(neighbor)) queue.push(neighbor);
+        if (claimed.has(neighbor)) continue;
+        if (nodeMap.get(neighbor)?.type === 'source') continue; // don't absorb other sources
+        claimed.add(neighbor);
+        nodeIds.add(neighbor);
+        queue.push(neighbor);
       }
     }
-    if (component.size < 2) continue;
-
-    // Find the root: a node with no incoming extends (it's the top-level section/source)
-    let root: N | undefined;
-    const hasIncoming = new Set<string>();
-    for (const e of fullData.edges) {
-      if (e.type === 'extends' && component.has(e.from) && component.has(e.to)) {
-        hasIncoming.add(e.from); // e.from extends e.to, so e.from is child
-      }
-    }
-    for (const id of component) {
-      if (!hasIncoming.has(id)) { root = nodeMap.get(id); break; }
-    }
-    if (!root) root = nodeMap.get([...component][0]);
-
-    groups.set(root!.id, { sourceTitle: root!.title, nodeIds: component });
+    groups.set(src.id, { sourceTitle: src.title, nodeIds });
   }
 
   return groups;
@@ -168,20 +137,32 @@ function convexHull(points: { x: number; y: number }[]): { x: number; y: number 
   return lower.concat(upper);
 }
 
-/** Draw a rounded blob path around hull points with padding */
+/** Draw a smooth blob path around hull points.
+ *  Each hull vertex is pushed outward from the centroid by `pad`,
+ *  then a quadratic-bezier chain through the midpoints produces a smooth envelope
+ *  that never collapses regardless of node arrangement. */
 function drawHullCloud(ctx: CanvasRenderingContext2D, hull: { x: number; y: number }[], pad: number): void {
-  if (hull.length < 2) {
-    // single point — draw circle
+  const cx = hull.reduce((s, p) => s + p.x, 0) / hull.length;
+  const cy = hull.reduce((s, p) => s + p.y, 0) / hull.length;
+
+  if (hull.length === 1) {
     ctx.beginPath();
     ctx.arc(hull[0].x, hull[0].y, pad, 0, Math.PI * 2);
     return;
   }
-  if (hull.length === 2) {
-    // two points — draw a capsule
-    const [a, b] = hull;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const angle = Math.atan2(dy, dx);
+
+  // Expand each vertex outward from the centroid
+  const expanded = hull.map(p => {
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const d = Math.hypot(dx, dy);
+    if (d < 0.001) return { x: p.x, y: p.y - pad };
+    return { x: p.x + (dx / d) * pad, y: p.y + (dy / d) * pad };
+  });
+
+  if (expanded.length === 2) {
+    const [a, b] = expanded;
+    const angle = Math.atan2(b.y - a.y, b.x - a.x);
     ctx.beginPath();
     ctx.arc(a.x, a.y, pad, angle + Math.PI / 2, angle - Math.PI / 2);
     ctx.arc(b.x, b.y, pad, angle - Math.PI / 2, angle + Math.PI / 2);
@@ -189,36 +170,20 @@ function drawHullCloud(ctx: CanvasRenderingContext2D, hull: { x: number; y: numb
     return;
   }
 
-  // Offset each edge outward by `pad`, then connect with arcs at vertices
+  // Smooth closed curve: midpoints are on-curve, expanded vertices are control points
+  const n = expanded.length;
+  const mid = (i: number, j: number) => ({
+    x: (expanded[i % n].x + expanded[j % n].x) / 2,
+    y: (expanded[i % n].y + expanded[j % n].y) / 2,
+  });
+
+  const start = mid(n - 1, 0);
   ctx.beginPath();
-  const n = hull.length;
+  ctx.moveTo(start.x, start.y);
   for (let i = 0; i < n; i++) {
-    const curr = hull[i];
-    const next = hull[(i + 1) % n];
-    const prev = hull[(i - 1 + n) % n];
-
-    // direction from prev to curr
-    const dx1 = curr.x - prev.x;
-    const dy1 = curr.y - prev.y;
-    const len1 = Math.hypot(dx1, dy1) || 1;
-    // direction from curr to next
-    const dx2 = next.x - curr.x;
-    const dy2 = next.y - curr.y;
-    const len2 = Math.hypot(dx2, dy2) || 1;
-
-    // outward normals
-    const nx1 = -dy1 / len1;
-    const ny1 = dx1 / len1;
-    const nx2 = -dy2 / len2;
-    const ny2 = dx2 / len2;
-
-    // arc around the vertex
-    const startAngle = Math.atan2(ny1, nx1);
-    const endAngle = Math.atan2(ny2, nx2);
-    ctx.arc(curr.x, curr.y, pad, startAngle, endAngle, false);
-
-    // line to the next offset point
-    ctx.lineTo(next.x + nx2 * pad, next.y + ny2 * pad);
+    const cp = expanded[i];
+    const m = mid(i, i + 1);
+    ctx.quadraticCurveTo(cp.x, cp.y, m.x, m.y);
   }
   ctx.closePath();
 }
@@ -523,7 +488,7 @@ function renderGraph(): void {
       const nodeMap = new Map<string, N>();
       for (const n of gd.nodes) nodeMap.set(n.id, n);
 
-      const hullPad = Math.max(40, 52 / globalScale);
+      const hullPad = Math.max(60, 80 / globalScale);
       const labelFontSize = Math.max(11, 14 / globalScale);
 
       for (const [srcId, group] of cachedGroups) {
@@ -547,7 +512,7 @@ function renderGraph(): void {
         ctx.lineWidth = Math.max(1.5, 2 / globalScale);
         ctx.stroke();
 
-        // source title label at top-center of the group
+        // source title label: centered just above the top of the cloud
         let minY = Infinity;
         let sumX = 0;
         for (const p of points) {
@@ -558,8 +523,8 @@ function renderGraph(): void {
         ctx.font = `500 ${labelFontSize}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
-        ctx.fillStyle = color + (dark ? 'bb' : '90');
-        ctx.fillText(group.sourceTitle, centerX, minY - hullPad - 6);
+        ctx.fillStyle = color + (dark ? 'cc' : 'aa');
+        ctx.fillText(group.sourceTitle, centerX, minY - hullPad + 6);
         ctx.restore();
       }
     });

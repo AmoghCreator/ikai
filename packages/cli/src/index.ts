@@ -23,6 +23,14 @@ import { registerGraphCommand } from './commands/graph.js';
 import { registerHubsCommand } from './commands/hubs.js';
 import { registerSearchCommand } from './commands/search.js';
 import { registerAnalyseCommand } from './commands/analyse.js';
+import { registerInitCommand } from './commands/init.js';
+import { registerStatusCommand } from './commands/status.js';
+import { registerDiffCommand } from './commands/diff.js';
+import { registerPushCommand } from './commands/push.js';
+import { registerPullCommand } from './commands/pull.js';
+import { registerCloneCommand } from './commands/clone.js';
+import { registerRemoteCommand } from './commands/remote.js';
+import { registerNamespacesCommand } from './commands/namespaces.js';
 
 const program = new Command();
 
@@ -50,6 +58,14 @@ registerGraphCommand(program);
 registerHubsCommand(program);
 registerSearchCommand(program);
 registerAnalyseCommand(program);
+registerInitCommand(program);
+registerStatusCommand(program);
+registerDiffCommand(program);
+registerPushCommand(program);
+registerPullCommand(program);
+registerCloneCommand(program);
+registerRemoteCommand(program);
+registerNamespacesCommand(program);
 
 // ── Store initialization ─────────────────────────────────────────────────────
 
