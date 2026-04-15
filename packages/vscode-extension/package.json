@@ -41,13 +41,71 @@
         "name": "ikai_get_node",
         "displayName": "Get IKAI Node",
         "modelDescription": "Retrieves a single node from the IKAI knowledge graph by its ID. Returns the node title, body, type, namespace, and all connected edge IDs.",
-        "description": "Retrieve a node from the IKAI knowledge graph by ID"
+        "description": "Retrieve a node from the IKAI knowledge graph by ID",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "node_id": {
+              "type": "string",
+              "description": "The node ID (full UUID or 8-char prefix)"
+            }
+          },
+          "required": ["node_id"]
+        }
       },
       {
         "name": "ikai_get_context",
         "displayName": "Get IKAI Context",
         "modelDescription": "Assembles an optimal context window of related nodes from the IKAI knowledge graph starting from a given node ID. Use this to gather relevant background knowledge before answering a question.",
-        "description": "Assemble optimal context nodes from the knowledge graph"
+        "description": "Assemble optimal context nodes from the knowledge graph",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "node_id": {
+              "type": "string",
+              "description": "The starting node ID (full UUID or 8-char prefix)"
+            },
+            "max_nodes": {
+              "type": "number",
+              "description": "Maximum number of context nodes to return"
+            }
+          },
+          "required": ["node_id"]
+        }
+      },
+      {
+        "name": "ikai_highlight_traversal",
+        "displayName": "Highlight Graph Traversal",
+        "modelDescription": "Highlights nodes and edges on the IKAI graph panel after a query. Call this after every ikai query workflow answer. Provide visited_node_ids (all traversed nodes), cited_node_ids (nodes cited in your answer), and path_edges (ordered from/to pairs for shortest-path queries, empty array otherwise). The graph panel dims unhighlighted elements and applies gold rings to cited nodes.",
+        "description": "Highlight traversal results on the IKAI graph panel",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "visited_node_ids": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "All node IDs returned by ikai traverse (the full traversal result)"
+            },
+            "cited_node_ids": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Only the node IDs cited in the answer"
+            },
+            "path_edges": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "from": { "type": "string" },
+                  "to": { "type": "string" }
+                },
+                "required": ["from", "to"]
+              },
+              "description": "Ordered edge pairs for shortest-path queries; empty array for BFS/DFS"
+            }
+          },
+          "required": ["visited_node_ids"]
+        }
       }
     ],
     "configuration": {

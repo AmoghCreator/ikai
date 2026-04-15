@@ -7,7 +7,9 @@ export function isValidNamespace(namespace: string): boolean {
 }
 
 export function namespaceError(namespace: string): string {
-  const suggestion = namespace.toLowerCase().replace(/[^@a-z0-9_\-/]/g, '-');
+  // Build a helpful suggestion: if it looks like "owner/project" or just "project", prefix @
+  const stripped = namespace.toLowerCase().replace(/[^a-z0-9_\-/]/g, '-').replace(/^-+/, '');
+  const suggestion = stripped.includes('/') ? `@${stripped}` : `@you/${stripped}`;
   return `Invalid namespace "${namespace}". Must be lowercase @owner/project (e.g. ${suggestion}).`;
 }
 

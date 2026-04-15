@@ -149,7 +149,7 @@ export function contentSimilarityPrediction(
   nodes: Node[],
   edges: Edge[],
   topK = 10,
-  minScore = 0.05,
+  minScore = 0.02,
 ): ContentSimilarityPrediction[] {
   if (nodes.length < 2) return [];
 
@@ -178,6 +178,12 @@ export function contentSimilarityPrediction(
     edgeSet.add(`${e.to_node}::${e.from_node}`);
   }
 
+  // Build per-node source sets for same-document detection.
+  // Nodes that share a common source came from the same ingested document —
+  // they already have structural edges and share heavy vocabulary overlap,
+  // which drowns out genuine cross-document connections.
+  const sourceMap = new Map(nodes.map((n) => [n.id, new Set(n.sources ?? [])]));
+
   const tokenMap = new Map(nodes.map((n) => [n.id, tokenise(n)]));
   const predictions: ContentSimilarityPrediction[] = [];
 
@@ -186,6 +192,16 @@ export function contentSimilarityPrediction(
       const u = nodes[i]!;
       const v = nodes[j]!;
       if (edgeSet.has(`${u.id}::${v.id}`)) continue;
+
+      // Skip same-source pairs — content similarity within a single document
+      // is expected and not useful for cross-document link prediction.
+      const Su = sourceMap.get(u.id)!;
+      const Sv = sourceMap.get(v.id)!;
+      if (Su.size > 0 && Sv.size > 0) {
+        let shared = false;
+        for (const s of Su) { if (Sv.has(s)) { shared = true; break; } }
+        if (shared) continue;
+      }
 
       const Tu = tokenMap.get(u.id)!;
       const Tv = tokenMap.get(v.id)!;

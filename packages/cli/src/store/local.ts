@@ -1,7 +1,6 @@
 import { DuckDBInstance } from '@duckdb/node-api';
-import { homedir } from 'os';
 import { join } from 'path';
-import { mkdirSync, readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync } from 'fs';
 import type {
   Node,
   Edge,
@@ -17,18 +16,16 @@ import type {
 } from '../schema/types.js';
 import { STORE_ERROR_CODES } from '../schema/types.js';
 
-function getDbPath(): string {
-  const dir = join(homedir(), '.ikai-data');
-  mkdirSync(dir, { recursive: true });
-  return join(dir, 'graph.db');
-}
-
 export class LocalStore {
   private instance: DuckDBInstance | null = null;
   private dbPath: string;
 
   constructor(dbPath?: string) {
-    this.dbPath = dbPath ?? getDbPath();
+    // Default to in-memory DB — the local store is a per-process cache
+    // rebuilt from graph.json on every init(), so a file-based DB only adds
+    // exclusive lock contention when multiple ikai processes run concurrently.
+    // Tests that need durable storage can pass an explicit path.
+    this.dbPath = dbPath ?? ':memory:';
   }
 
   async connect(): Promise<void> {
@@ -178,6 +175,32 @@ export class LocalStore {
         return { data: null, error: { code: STORE_ERROR_CODES.NODE_NOT_FOUND, message: `Node ${id} not found` } };
       }
       return { data: this.rowToNode(rows[0]!), error: null };
+    } catch (err) {
+      return { data: null, error: { code: STORE_ERROR_CODES.UNKNOWN, message: String(err) } };
+    }
+  }
+
+  async resolveNodeByPrefix(prefix: string): Promise<StoreResult<Node>> {
+    try {
+      // Exact match first (fast path for full UUIDs)
+      const exact = await this.query<Record<string, string>>('SELECT * FROM nodes WHERE id = ?', [prefix]);
+      if (exact.length === 1) {
+        return { data: this.rowToNode(exact[0]!), error: null };
+      }
+
+      // Prefix match — use parameterised LIKE to avoid SQL injection
+      const likePattern = prefix.replace(/[%_]/g, '') + '%';
+      const matches = await this.query<Record<string, string>>(
+        'SELECT * FROM nodes WHERE id LIKE ? LIMIT 2',
+        [likePattern],
+      );
+      if (matches.length === 0) {
+        return { data: null, error: { code: STORE_ERROR_CODES.NODE_NOT_FOUND, message: `No node matching prefix "${prefix}"` } };
+      }
+      if (matches.length > 1) {
+        return { data: null, error: { code: STORE_ERROR_CODES.AMBIGUOUS_PREFIX, message: `Prefix "${prefix}" matches multiple nodes — provide more characters` } };
+      }
+      return { data: this.rowToNode(matches[0]!), error: null };
     } catch (err) {
       return { data: null, error: { code: STORE_ERROR_CODES.UNKNOWN, message: String(err) } };
     }

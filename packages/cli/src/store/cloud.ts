@@ -302,8 +302,9 @@ export class CloudStore {
 
   async isReachable(): Promise<boolean> {
     try {
-      const { error } = await this.client.from('nodes').select('id').limit(1);
-      return !error;
+      const timeout = new Promise<false>((resolve) => setTimeout(() => resolve(false), 3000));
+      const probe = this.client.from('nodes').select('id').limit(1).then(({ error }) => !error, () => false);
+      return await Promise.race([probe, timeout]);
     } catch {
       return false;
     }

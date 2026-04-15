@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync, mkdirSync } from 'fs';
 import { basename, join } from 'path';
 import { randomUUID } from 'crypto';
 import { OutputFormatter } from '../output/formatter.js';
@@ -8,6 +8,7 @@ import { checkAuthority, isWriteAllowed } from '../auth/authority.js';
 import { isValidNamespace, namespaceError } from '../schema/validation.js';
 import { storeRawSource } from '../ingest/source-store.js';
 import { computeTitleSimilarity } from '../ingest/dedup.js';
+import { diagnoseExtraction } from '../ingest/diagnostics.js';
 import { computeNodeDiff } from '../graph/diff.js';
 import { renderWikiPage } from '../render/wiki.js';
 import { appendLogEntry } from '../render/log.js';
@@ -75,6 +76,12 @@ export function registerIngestCommand(prog: Command): void {
         return;
       }
 
+      // Run advisory quality diagnostics — never blocks, always informational
+      const diagnostics = diagnoseExtraction(extraction);
+      for (const d of diagnostics) {
+        fmt.warn(d.code, d.message);
+      }
+
       // Try local-first
       const nsRoot = findNamespaceRoot();
       if (nsRoot) {
@@ -86,6 +93,12 @@ export function registerIngestCommand(prog: Command): void {
         const ikaiDir = join(nsRoot, '.ikai');
         const nodesDir = join(nsRoot, 'nodes');
         const index = readGraphIndex(ikaiDir);
+
+        // Create source-based subdirectory for segregation
+        const sourceSlug = basename(sourcePath).replace(/\.[^.]+$/, '')
+          .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'untitled';
+        const sourceNodesDir = join(nodesDir, sourceSlug);
+        mkdirSync(sourceNodesDir, { recursive: true });
 
         // Copy raw source to .ikai/sources/
         let sourceStoragePath = '';
@@ -116,6 +129,8 @@ export function registerIngestCommand(prog: Command): void {
         let nodesUpdated = 0;
         let edgesCreated = 0;
         const titleToId = new Map<string, string>(existingNodes.map((n) => [n.title, n.id]));
+        // Track which node IDs were created or updated in THIS ingest session
+        const sessionNodeIds = new Set<string>();
 
         // Create new nodes as .md files
         for (const proposed of diff.toCreate) {
@@ -135,8 +150,8 @@ export function registerIngestCommand(prog: Command): void {
             filePath: '',
           };
 
-          const filename = resolveNodeFilename(proposed.title, nodesDir);
-          const filePath = join(nodesDir, filename);
+          const filename = resolveNodeFilename(proposed.title, sourceNodesDir);
+          const filePath = join(sourceNodesDir, filename);
           node.filePath = filePath;
           writeNodeFile(filePath, node);
 
@@ -156,6 +171,7 @@ export function registerIngestCommand(prog: Command): void {
           });
 
           titleToId.set(proposed.title, id);
+          sessionNodeIds.add(id);
           nodesCreated++;
         }
 
@@ -180,6 +196,7 @@ export function registerIngestCommand(prog: Command): void {
           }
 
           titleToId.set(toUpdate.title, toUpdate.existingId);
+          sessionNodeIds.add(toUpdate.existingId);
           nodesUpdated++;
         }
 
@@ -240,8 +257,8 @@ export function registerIngestCommand(prog: Command): void {
             body: `# ${sourceTitle}\n\nSource document: ${sourcePath}`,
             filePath: '',
           };
-          const filename = resolveNodeFilename(sourceTitle, nodesDir);
-          const filePath = join(nodesDir, filename);
+          const filename = resolveNodeFilename(sourceTitle, sourceNodesDir);
+          const filePath = join(sourceNodesDir, filename);
           srcNode.filePath = filePath;
           writeNodeFile(filePath, srcNode);
 
@@ -257,34 +274,73 @@ export function registerIngestCommand(prog: Command): void {
           nodesCreated++;
         }
 
+        // Collect auto-generated edges to persist to both graph.json and node frontmatter
+        const pendingFrontmatterEdges = new Map<string, EdgeRef[]>();
+
+        const addAutoEdge = (fromId: string, toId: string, type: EdgeType, weight: number) => {
+          const edgeId = deterministicEdgeId(fromId, toId, type);
+          if (!index.edges.some((e) => e.id === edgeId)) {
+            addEdgeEntry(index, { id: edgeId, from: fromId, to: toId, type, weight });
+            edgesCreated++;
+          }
+          // Queue for frontmatter persistence
+          if (!pendingFrontmatterEdges.has(fromId)) pendingFrontmatterEdges.set(fromId, []);
+          pendingFrontmatterEdges.get(fromId)!.push({ to: toId, type, weight });
+        };
+
         // Auto-create derived_from edges to source node
+        // Only for nodes created/updated in THIS session.
+        // Section nodes get at most one derived_from edge (to their original source).
         if (sourceNodeId) {
-          for (const [, nodeId] of titleToId) {
+          // Build a type lookup for all known nodes
+          const nodeTypeMap = new Map<string, NodeType>();
+          for (const n of existingNodes) nodeTypeMap.set(n.id, n.type);
+          for (const p of extraction.proposed_nodes) {
+            const nid = titleToId.get(p.title);
+            if (nid) nodeTypeMap.set(nid, p.type);
+          }
+
+          for (const nodeId of sessionNodeIds) {
             if (nodeId === sourceNodeId) continue;
-            const edgeId = deterministicEdgeId(nodeId, sourceNodeId, 'derived_from');
-            if (!index.edges.some((e) => e.id === edgeId)) {
-              addEdgeEntry(index, {
-                id: edgeId, from: nodeId, to: sourceNodeId,
-                type: 'derived_from', weight: 1.0,
-              });
-              edgesCreated++;
+            const nodeType = nodeTypeMap.get(nodeId);
+
+            // Section nodes: skip if they already have a derived_from edge to any source
+            if (nodeType === 'section') {
+              const alreadyDerived = index.edges.some(
+                (e) => e.from === nodeId && e.type === 'derived_from',
+              );
+              if (alreadyDerived) continue;
             }
+
+            addAutoEdge(nodeId, sourceNodeId, 'derived_from', 1.0);
           }
         }
 
-        // Auto-create extends edges for section hierarchy
+        // Auto-create extends (child→parent) and defines (parent→child) edges for section hierarchy
         for (const proposed of extraction.proposed_nodes) {
           if (proposed.type !== 'section' || !proposed.parent_section_title) continue;
           const childId = titleToId.get(proposed.title);
           const parentId = titleToId.get(proposed.parent_section_title);
           if (!childId || !parentId || childId === parentId) continue;
-          const edgeId = deterministicEdgeId(childId, parentId, 'extends');
-          if (!index.edges.some((e) => e.id === edgeId)) {
-            addEdgeEntry(index, {
-              id: edgeId, from: childId, to: parentId,
-              type: 'extends', weight: 1.0,
-            });
-            edgesCreated++;
+
+          addAutoEdge(childId, parentId, 'extends', 1.0);
+          addAutoEdge(parentId, childId, 'defines', 1.0);
+        }
+
+        // Persist auto-generated edges to node frontmatter so they survive rebuildGraphIndex
+        if (pendingFrontmatterEdges.size > 0) {
+          const allNodes = readAllNodeFiles(nodesDir);
+          for (const [nodeId, newEdges] of pendingFrontmatterEdges) {
+            const node = allNodes.find((n) => n.id === nodeId);
+            if (!node) continue;
+            let modified = false;
+            for (const edge of newEdges) {
+              if (!node.edges.some((e) => e.to === edge.to && e.type === edge.type)) {
+                node.edges.push(edge);
+                modified = true;
+              }
+            }
+            if (modified) writeNodeFile(node.filePath, node);
           }
         }
 

@@ -1,5 +1,5 @@
 import matter from 'gray-matter';
-import { readFileSync, writeFileSync, readdirSync, existsSync } from 'fs';
+import { readFileSync, writeFileSync, readdirSync, existsSync, statSync } from 'fs';
 import { join, basename, relative } from 'path';
 import { createHash } from 'crypto';
 import type { NodeFile, EdgeRef, NodeType } from '../schema/types.js';
@@ -66,14 +66,22 @@ export function writeNodeFile(filePath: string, node: NodeFile): void {
 }
 
 /**
- * List all .md files in a nodes/ directory. Returns absolute paths.
+ * List all .md files in a nodes/ directory (recursive). Returns absolute paths.
  */
 export function listNodeFiles(nodesDir: string): string[] {
   if (!existsSync(nodesDir)) return [];
-  return readdirSync(nodesDir)
-    .filter((f) => f.endsWith('.md'))
-    .sort()
-    .map((f) => join(nodesDir, f));
+  const results: string[] = [];
+  const entries = readdirSync(nodesDir);
+  for (const entry of entries) {
+    const full = join(nodesDir, entry);
+    const stat = statSync(full);
+    if (stat.isDirectory()) {
+      results.push(...listNodeFiles(full));
+    } else if (entry.endsWith('.md')) {
+      results.push(full);
+    }
+  }
+  return results.sort();
 }
 
 /**

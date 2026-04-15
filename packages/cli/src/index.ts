@@ -3,6 +3,7 @@ import { Command } from 'commander';
 import { CloudStore } from './store/cloud.js';
 import { LocalStore } from './store/local.js';
 import { StoreRouter } from './store/index.js';
+import { OutputFormatter } from './output/formatter.js';
 import { getConfig } from './config.js';
 import { loadAuth } from './auth/token.js';
 import { loadContextFile } from './auth/context-file.js';
@@ -31,6 +32,8 @@ import { registerPullCommand } from './commands/pull.js';
 import { registerCloneCommand } from './commands/clone.js';
 import { registerRemoteCommand } from './commands/remote.js';
 import { registerNamespacesCommand } from './commands/namespaces.js';
+import { registerResolveCommand } from './commands/resolve.js';
+import { registerSourcesCommand } from './commands/sources.js';
 
 const program = new Command();
 
@@ -38,7 +41,8 @@ program
   .name('ikai')
   .description('Federated Knowledge Graph for AI Agents')
   .version('0.1.0')
-  .option('--json', 'Output as machine-readable JSON');
+  .option('--json', 'Output as machine-readable JSON')
+  .option('--llm', 'Output compact, title-centric format optimised for LLM context windows');
 
 // Register all commands
 registerAuthCommands(program);
@@ -66,6 +70,8 @@ registerPullCommand(program);
 registerCloneCommand(program);
 registerRemoteCommand(program);
 registerNamespacesCommand(program);
+registerResolveCommand(program);
+registerSourcesCommand(program);
 
 // ── Store initialization ─────────────────────────────────────────────────────
 
@@ -78,7 +84,8 @@ async function createStore(): Promise<StoreRouter | null> {
     const router = new StoreRouter(cloud, local);
     await router.init();
     return router;
-  } catch {
+  } catch (err) {
+    process.stderr.write(`[ikai] Store init failed: ${String(err)}\n`);
     return null;
   }
 }
@@ -110,6 +117,14 @@ program.parseAsync(process.argv).catch((err: unknown) => {
 
 export function getStore(prog: Command): StoreRouter | null {
   return (prog as unknown as Record<string, unknown>)['_store'] as StoreRouter | null;
+}
+
+/** Create an OutputFormatter using local opts and global program flags. */
+export function createFormatter(opts: { json?: boolean; llm?: boolean }): OutputFormatter {
+  const globalOpts = program.opts() as { json?: boolean; llm?: boolean };
+  const isJson = opts.json ?? globalOpts.json ?? false;
+  const isLlm = opts.llm ?? globalOpts.llm ?? false;
+  return new OutputFormatter(isJson, isLlm);
 }
 
 export { program };

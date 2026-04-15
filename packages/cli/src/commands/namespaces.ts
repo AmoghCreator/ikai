@@ -1,9 +1,10 @@
 import { Command } from 'commander';
-import { listNamespaces } from '../local/namespace-registry.js';
+import { listNamespaces, unregisterNamespace, findNamespace } from '../local/namespace-registry.js';
 import { getDefaultRemote } from '../local/remote-config.js';
 import { loadAuth } from '../auth/token.js';
 import { CloudStore } from '../store/cloud.js';
-import { existsSync } from 'fs';
+import { existsSync, rmSync } from 'fs';
+import { join } from 'path';
 import { OutputFormatter } from '../output/formatter.js';
 import { isValidNamespace, namespaceError } from '../schema/validation.js';
 import { getStore } from '../index.js';
@@ -125,7 +126,7 @@ export function registerNamespacesCommand(prog: Command): void {
 
   namespacesCmd
     .command('delete <namespace>')
-    .description('Delete all nodes and edges for a namespace from cloud and local cache')
+    .description('Remove a namespace from the local registry (and cloud store if online)')
     .option('--json', 'Output as JSON')
     .action(async (namespace: string, opts: { json?: boolean }) => {
       const fmt = new OutputFormatter((opts.json ?? false) || (program.opts().json ?? false));
@@ -135,19 +136,36 @@ export function registerNamespacesCommand(prog: Command): void {
         return;
       }
 
-      const store = getStore(program);
-      if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
+      // Local-first: remove from the registry. Works without cloud.
+      const entry = findNamespace(namespace);
+      let localPath: string | null = entry?.path ?? null;
+      unregisterNamespace(namespace);
 
-      const result = await store.deleteNamespace(namespace);
-      if (!result.data) {
-        fmt.error(result.error?.code ?? 'UNKNOWN', result.error?.message ?? 'Delete failed');
-        return;
+      // Also remove the local .ikai/ directory if the path exists and the user wants it gone.
+      // We only remove the graph artefacts (.ikai/ and nodes/), not the whole project directory.
+      let removedLocal = false;
+      if (localPath && existsSync(localPath)) {
+        const ikaiDir = join(localPath, '.ikai');
+        const nodesDir = join(localPath, 'nodes');
+        if (existsSync(ikaiDir)) { rmSync(ikaiDir, { recursive: true, force: true }); removedLocal = true; }
+        if (existsSync(nodesDir)) { rmSync(nodesDir, { recursive: true, force: true }); }
+      }
+
+      // Best-effort cloud delete — silently skip if offline.
+      let cloudResult: { deletedNodes: number; deletedEdges: number } | null = null;
+      const store = getStore(program);
+      if (store?.isOnline) {
+        const result = await store.deleteNamespace(namespace);
+        if (result.data) cloudResult = { deletedNodes: result.data.deletedNodes, deletedEdges: result.data.deletedEdges };
       }
 
       fmt.success({
         namespace,
-        deleted_nodes: result.data.deletedNodes,
-        deleted_edges: result.data.deletedEdges,
+        registry_removed: true,
+        local_artefacts_removed: removedLocal,
+        local_path: localPath,
+        cloud_deleted_nodes: cloudResult?.deletedNodes ?? null,
+        cloud_deleted_edges: cloudResult?.deletedEdges ?? null,
       });
     });
 }

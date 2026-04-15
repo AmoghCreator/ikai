@@ -1,5 +1,4 @@
 import { Command } from 'commander';
-import { OutputFormatter } from '../output/formatter.js';
 import { requireAuth } from '../auth/token.js';
 import { buildAdjacencyList } from '../graph/adjacency.js';
 import { bfs } from '../graph/bfs.js';
@@ -10,7 +9,7 @@ import { dijkstra } from '../graph/dijkstra.js';
 import { allSimplePaths } from '../graph/all-paths.js';
 import { lowestCommonAncestors } from '../graph/lca.js';
 import { reachability } from '../graph/reachability.js';
-import { getStore } from '../index.js';
+import { getStore, createFormatter } from '../index.js';
 import { program } from '../index.js';
 
 export function registerTraverseCommands(prog: Command): void {
@@ -38,6 +37,7 @@ export function registerTraverseCommands(prog: Command): void {
     .option('--namespace <ns>', 'Namespace to traverse')
     .option('--remote', 'Query remote store directly instead of local data')
     .option('--json', 'Output as JSON')
+    .option('--llm', 'Compact output for LLM context')
     .action(async (nodeId: string, opts: {
       algo: string;
       depth: string;
@@ -48,8 +48,9 @@ export function registerTraverseCommands(prog: Command): void {
       namespace?: string;
       remote?: boolean;
       json?: boolean;
+      llm?: boolean;
     }) => {
-      const fmt = new OutputFormatter(opts.json ?? false);
+      const fmt = createFormatter(opts);
       requireAuth();
 
       const store = getStore(program);
@@ -59,11 +60,13 @@ export function registerTraverseCommands(prog: Command): void {
         return;
       }
 
-      const nodeResult = await store.getNode(nodeId);
+      const nodeResult = await store.resolveNodeByPrefix(nodeId);
       if (!nodeResult.data) {
-        fmt.error('NODE_NOT_FOUND', `Node ${nodeId} not found`);
+        fmt.error(nodeResult.error?.code ?? 'NODE_NOT_FOUND', nodeResult.error?.message ?? `Node ${nodeId} not found`);
         return;
       }
+      // Use the resolved full ID from here on
+      const resolvedId = nodeResult.data.id;
 
       const namespace = opts.namespace ?? nodeResult.data.namespace;
       const [nodesResult, edgesResult] = await Promise.all([
@@ -75,47 +78,58 @@ export function registerTraverseCommands(prog: Command): void {
       const edges = edgesResult.data ?? [];
       const adj = buildAdjacencyList(nodes, edges);
 
+      // Resolve --to prefix if provided
+      let resolvedTo: string | undefined;
+      if (opts.to) {
+        const toResult = await store.resolveNodeByPrefix(opts.to);
+        if (!toResult.data) {
+          fmt.error(toResult.error?.code ?? 'NODE_NOT_FOUND', toResult.error?.message ?? `Target node ${opts.to} not found`);
+          return;
+        }
+        resolvedTo = toResult.data.id;
+      }
+
       const depth = parseInt(opts.depth, 10);
       const dir = opts.direction as 'inbound' | 'outbound' | 'both';
       let result: { nodes: unknown[]; edges: unknown[] } = { nodes: [], edges: [] };
 
       switch (opts.algo) {
         case 'bfs':
-          result = bfs(adj, nodeId, depth, dir);
+          result = bfs(adj, resolvedId, depth, dir);
           break;
         case 'dfs':
-          result = dfs(adj, nodeId, depth, dir);
+          result = dfs(adj, resolvedId, depth, dir);
           break;
         case 'khop':
-          result = khop(adj, nodeId, parseInt(opts.k, 10));
+          result = khop(adj, resolvedId, parseInt(opts.k, 10));
           break;
         case 'shortest-path': {
-          if (!opts.to) {
+          if (!resolvedTo) {
             fmt.error('VALIDATION_ERROR', '--to is required for shortest-path algorithm');
             return;
           }
-          const sp = shortestPath(adj, nodeId, opts.to);
+          const sp = shortestPath(adj, resolvedId, resolvedTo);
           if (!sp) {
-            fmt.error('NODE_NOT_FOUND', `No path found between ${nodeId} and ${opts.to}`);
+            fmt.error('NODE_NOT_FOUND', `No path found between ${resolvedId} and ${resolvedTo}`);
             return;
           }
           result = sp;
           break;
         }
         case 'dijkstra': {
-          if (!opts.to) {
+          if (!resolvedTo) {
             fmt.error('VALIDATION_ERROR', '--to is required for dijkstra algorithm');
             return;
           }
-          const dp = dijkstra(adj, nodeId, opts.to, dir);
+          const dp = dijkstra(adj, resolvedId, resolvedTo, dir);
           if (!dp) {
-            fmt.error('NODE_NOT_FOUND', `No path found between ${nodeId} and ${opts.to}`);
+            fmt.error('NODE_NOT_FOUND', `No path found between ${resolvedId} and ${resolvedTo}`);
             return;
           }
           fmt.success({
             algorithm: opts.algo,
-            origin: nodeId,
-            target: opts.to,
+            origin: resolvedId,
+            target: resolvedTo,
             total_weight: dp.total_weight,
             nodes: dp.nodes,
             edges: dp.edges,
@@ -125,16 +139,16 @@ export function registerTraverseCommands(prog: Command): void {
           return;
         }
         case 'all-paths': {
-          if (!opts.to) {
+          if (!resolvedTo) {
             fmt.error('VALIDATION_ERROR', '--to is required for all-paths algorithm');
             return;
           }
           const maxPaths = parseInt(opts.limit ?? '10', 10);
-          const paths = allSimplePaths(adj, nodeId, opts.to, depth, maxPaths, dir);
+          const paths = allSimplePaths(adj, resolvedId, resolvedTo, depth, maxPaths, dir);
           fmt.success({
             algorithm: opts.algo,
-            origin: nodeId,
-            target: opts.to,
+            origin: resolvedId,
+            target: resolvedTo,
             depth,
             total_paths: paths.length,
             paths: paths.map((p, i) => ({
@@ -147,30 +161,30 @@ export function registerTraverseCommands(prog: Command): void {
           return;
         }
         case 'lca': {
-          if (!opts.to) {
+          if (!resolvedTo) {
             fmt.error('VALIDATION_ERROR', '--to is required for lca algorithm');
             return;
           }
-          const lcas = lowestCommonAncestors(adj, nodeId, opts.to);
+          const lcas = lowestCommonAncestors(adj, resolvedId, resolvedTo);
           fmt.success({
             algorithm: opts.algo,
-            node_a: nodeId,
-            node_b: opts.to,
+            node_a: resolvedId,
+            node_b: resolvedTo,
             total_lcas: lcas.length,
             ancestors: lcas,
           });
           return;
         }
         case 'reachable': {
-          if (!opts.to) {
+          if (!resolvedTo) {
             fmt.error('VALIDATION_ERROR', '--to is required for reachable algorithm');
             return;
           }
-          const r = reachability(adj, nodeId, opts.to, dir);
+          const r = reachability(adj, resolvedId, resolvedTo, dir);
           fmt.success({
             algorithm: opts.algo,
-            from: nodeId,
-            to: opts.to,
+            from: resolvedId,
+            to: resolvedTo,
             reachable: r.reachable,
             distance: r.distance,
             path: r.path,
@@ -184,7 +198,7 @@ export function registerTraverseCommands(prog: Command): void {
 
       fmt.success({
         algorithm: opts.algo,
-        origin: nodeId,
+        origin: resolvedId,
         depth,
         nodes: result.nodes,
         edges: result.edges,
@@ -198,14 +212,22 @@ export function registerTraverseCommands(prog: Command): void {
     .command('parents <node-id>')
     .description('Get all parent nodes (incoming edges)')
     .option('--json', 'Output as JSON')
-    .action(async (nodeId: string, opts: { json?: boolean }) => {
-      const fmt = new OutputFormatter(opts.json ?? false);
+    .option('--llm', 'Compact output for LLM context')
+    .action(async (nodeId: string, opts: { json?: boolean; llm?: boolean }) => {
+      const fmt = createFormatter(opts);
       requireAuth();
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
 
-      const edgesResult = await store.listEdgesToNode(nodeId);
+      const resolved = await store.resolveNodeByPrefix(nodeId);
+      if (!resolved.data) {
+        fmt.error(resolved.error?.code ?? 'NODE_NOT_FOUND', resolved.error?.message ?? `Node ${nodeId} not found`);
+        return;
+      }
+      const fullId = resolved.data.id;
+
+      const edgesResult = await store.listEdgesToNode(fullId);
       const edges = edgesResult.data ?? [];
 
       const results = await Promise.all(
@@ -220,7 +242,7 @@ export function registerTraverseCommands(prog: Command): void {
         }),
       );
 
-      fmt.success({ origin: nodeId, direction: 'parents', results });
+      fmt.success({ origin: fullId, direction: 'parents', results });
     });
 
   // ── children ────────────────────────────────────────────────────────────────
@@ -228,14 +250,22 @@ export function registerTraverseCommands(prog: Command): void {
     .command('children <node-id>')
     .description('Get all child nodes (outgoing edges)')
     .option('--json', 'Output as JSON')
-    .action(async (nodeId: string, opts: { json?: boolean }) => {
-      const fmt = new OutputFormatter(opts.json ?? false);
+    .option('--llm', 'Compact output for LLM context')
+    .action(async (nodeId: string, opts: { json?: boolean; llm?: boolean }) => {
+      const fmt = createFormatter(opts);
       requireAuth();
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
 
-      const edgesResult = await store.listEdgesFromNode(nodeId);
+      const resolved = await store.resolveNodeByPrefix(nodeId);
+      if (!resolved.data) {
+        fmt.error(resolved.error?.code ?? 'NODE_NOT_FOUND', resolved.error?.message ?? `Node ${nodeId} not found`);
+        return;
+      }
+      const fullId = resolved.data.id;
+
+      const edgesResult = await store.listEdgesFromNode(fullId);
       const edges = edgesResult.data ?? [];
 
       const results = await Promise.all(
@@ -250,7 +280,7 @@ export function registerTraverseCommands(prog: Command): void {
         }),
       );
 
-      fmt.success({ origin: nodeId, direction: 'children', results });
+      fmt.success({ origin: fullId, direction: 'children', results });
     });
 
   // ── tree ─────────────────────────────────────────────────────────────────────
@@ -259,18 +289,20 @@ export function registerTraverseCommands(prog: Command): void {
     .description('Bounded hierarchy from a node')
     .option('--depth <n>', 'Max depth', '3')
     .option('--json', 'Output as JSON')
-    .action(async (nodeId: string, opts: { depth: string; json?: boolean }) => {
-      const fmt = new OutputFormatter(opts.json ?? false);
+    .option('--llm', 'Compact output for LLM context')
+    .action(async (nodeId: string, opts: { depth: string; json?: boolean; llm?: boolean }) => {
+      const fmt = createFormatter(opts);
       requireAuth();
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
 
-      const nodeResult = await store.getNode(nodeId);
+      const nodeResult = await store.resolveNodeByPrefix(nodeId);
       if (!nodeResult.data) {
-        fmt.error('NODE_NOT_FOUND', `Node ${nodeId} not found`);
+        fmt.error(nodeResult.error?.code ?? 'NODE_NOT_FOUND', nodeResult.error?.message ?? `Node ${nodeId} not found`);
         return;
       }
+      const resolvedTreeId = nodeResult.data.id;
 
       const [nodesResult, edgesResult] = await Promise.all([
         store.listNodesByNamespace(nodeResult.data.namespace),
@@ -278,9 +310,9 @@ export function registerTraverseCommands(prog: Command): void {
       ]);
       const adj = buildAdjacencyList(nodesResult.data ?? [], edgesResult.data ?? []);
       const depth = parseInt(opts.depth, 10);
-      const result = bfs(adj, nodeId, depth, 'outbound');
+      const result = bfs(adj, resolvedTreeId, depth, 'outbound');
 
-      fmt.success({ origin: nodeId, depth, nodes: result.nodes, edges: result.edges, total_nodes: result.nodes.length, total_edges: result.edges.length });
+      fmt.success({ origin: resolvedTreeId, depth, nodes: result.nodes, edges: result.edges, total_nodes: result.nodes.length, total_edges: result.edges.length });
     });
 
   // ── explain ──────────────────────────────────────────────────────────────────
@@ -288,23 +320,25 @@ export function registerTraverseCommands(prog: Command): void {
     .command('explain <node-id>')
     .description('Summary + provenance + top neighbors for a node')
     .option('--json', 'Output as JSON')
-    .action(async (nodeId: string, opts: { json?: boolean }) => {
-      const fmt = new OutputFormatter(opts.json ?? false);
+    .option('--llm', 'Compact output for LLM context')
+    .action(async (nodeId: string, opts: { json?: boolean; llm?: boolean }) => {
+      const fmt = createFormatter(opts);
       requireAuth();
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
 
-      const nodeResult = await store.getNode(nodeId);
+      const nodeResult = await store.resolveNodeByPrefix(nodeId);
       if (!nodeResult.data) {
-        fmt.error('NODE_NOT_FOUND', `Node ${nodeId} not found`);
+        fmt.error(nodeResult.error?.code ?? 'NODE_NOT_FOUND', nodeResult.error?.message ?? `Node ${nodeId} not found`);
         return;
       }
 
       const node = nodeResult.data;
+      const resolvedExplainId = node.id;
       const [edgesFrom, edgesTo] = await Promise.all([
-        store.listEdgesFromNode(nodeId),
-        store.listEdgesToNode(nodeId),
+        store.listEdgesFromNode(resolvedExplainId),
+        store.listEdgesToNode(resolvedExplainId),
       ]);
 
       fmt.success({
@@ -328,18 +362,20 @@ export function registerTraverseCommands(prog: Command): void {
     .description('Optimal node set for LLM prompt assembly')
     .option('--max-nodes <n>', 'Maximum nodes to return', '20')
     .option('--json', 'Output as JSON')
-    .action(async (nodeId: string, opts: { maxNodes: string; json?: boolean }) => {
-      const fmt = new OutputFormatter(opts.json ?? false);
+    .option('--llm', 'Compact output for LLM context')
+    .action(async (nodeId: string, opts: { maxNodes: string; json?: boolean; llm?: boolean }) => {
+      const fmt = createFormatter(opts);
       requireAuth();
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
 
-      const nodeResult = await store.getNode(nodeId);
+      const nodeResult = await store.resolveNodeByPrefix(nodeId);
       if (!nodeResult.data) {
-        fmt.error('NODE_NOT_FOUND', `Node ${nodeId} not found`);
+        fmt.error(nodeResult.error?.code ?? 'NODE_NOT_FOUND', nodeResult.error?.message ?? `Node ${nodeId} not found`);
         return;
       }
+      const resolvedCtxId = nodeResult.data.id;
 
       const [nodesResult, edgesResult] = await Promise.all([
         store.listNodesByNamespace(nodeResult.data.namespace),
@@ -350,7 +386,7 @@ export function registerTraverseCommands(prog: Command): void {
       const adj = buildAdjacencyList(nodesResult.data ?? [], edgesResult.data ?? []);
 
       // Hub-weighted k-hop: BFS with scoring by degree
-      const bfsResult = khop(adj, nodeId, 3);
+      const bfsResult = khop(adj, resolvedCtxId, 3);
       const degreeScore = (id: string) =>
         (adj.outEdges.get(id)?.length ?? 0) + (adj.inEdges.get(id)?.length ?? 0);
 
@@ -361,7 +397,7 @@ export function registerTraverseCommands(prog: Command): void {
       scored.sort((a, b) => b.score - a.score);
 
       fmt.success({
-        origin: nodeId,
+        origin: resolvedCtxId,
         max_nodes: maxNodes,
         nodes: scored.slice(0, maxNodes),
         total_available: scored.length,

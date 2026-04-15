@@ -112,6 +112,10 @@ export class StoreRouter {
     return cloud;
   }
 
+  async resolveNodeByPrefix(prefix: string): Promise<StoreResult<Node>> {
+    return this.local.resolveNodeByPrefix(prefix);
+  }
+
   async updateNode(id: string, update: UpdateNodeInput): Promise<StoreResult<Node>> {
     if (!this._cloudReachable) return this.offlineError();
     const result = await this.cloud.updateNode(id, update);
@@ -171,16 +175,23 @@ export class StoreRouter {
 
   /**
    * Search nodes across all namespaces by keyword.
-   * Always goes to cloud (authoritative, cross-namespace).
-   * Falls back to the local DuckDB projection if cloud is offline — note: the
-   * local cache may only contain the namespaces this machine has previously
-   * accessed, so offline results may be incomplete.
+   * Searches local first (covers local-only namespaces from graph.json),
+   * then merges cloud results when reachable. Deduplicates by node ID.
    */
   async searchNodes(query: string, limit: number = 30): Promise<StoreResult<Node[]>> {
-    if (this._cloudReachable) {
-      return this.cloud.searchNodes(query, limit);
-    }
-    return this.local.searchNodes(query, limit);
+    const local = await this.local.searchNodes(query, limit);
+    const localNodes = local.data ?? [];
+
+    if (!this._cloudReachable) return { data: localNodes, error: null };
+
+    const cloud = await this.cloud.searchNodes(query, limit);
+    const cloudNodes = cloud.data ?? [];
+
+    // Merge: cloud nodes take precedence (authoritative), then local-only nodes
+    const seen = new Set(cloudNodes.map((n) => n.id));
+    const localOnly = localNodes.filter((n) => !seen.has(n.id));
+    const merged = [...cloudNodes, ...localOnly].slice(0, limit);
+    return { data: merged, error: null };
   }
 
   // ── Edges ──────────────────────────────────────────────────────────────────

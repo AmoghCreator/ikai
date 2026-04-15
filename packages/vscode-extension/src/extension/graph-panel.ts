@@ -1,10 +1,11 @@
 import * as vscode from 'vscode';
+import * as crypto from 'crypto';
 import { runIkaiCli } from './cli-runner.js';
 
 const POLL_INTERVAL_MS = 10_000;
 
 interface GraphData {
-  nodes: Array<{ id: string; title: string; type: string; namespace: string }>;
+  nodes: Array<{ id: string; title: string; type: string; namespace: string; file?: string }>;
   edges: Array<{ id: string; from: string; to: string; type: string; weight: number }>;
   namespaces?: string[];
 }
@@ -20,7 +21,13 @@ export class IKAIGraphPanel {
   private readonly panel: vscode.WebviewPanel;
   private disposables: vscode.Disposable[] = [];
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private watcherDebounce: ReturnType<typeof setTimeout> | null = null;
   private lastHash = '';
+  private lastPartialHash = '';
+  /** Prevents concurrent fetch cycles from piling up. */
+  private isFetching = false;
+  /** After the first successful load, subsequent refreshes are silent. */
+  private initialLoadDone = false;
 
   private constructor(panel: vscode.WebviewPanel, private extensionUri: vscode.Uri) {
     this.panel = panel;
@@ -35,6 +42,7 @@ export class IKAIGraphPanel {
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
     void this.fetchAndSend();
     this.startPolling();
+    this.watchLocalFiles();
   }
 
   static createOrSwitchToPanel(extensionUri: vscode.Uri): void {
@@ -55,8 +63,117 @@ export class IKAIGraphPanel {
     IKAIGraphPanel.currentPanel = new IKAIGraphPanel(panel, extensionUri);
   }
 
+  /** Send traversal highlight data to the webview. */
+  sendHighlight(payload: {
+    visitedNodeIds: string[];
+    citedNodeIds: string[];
+    pathEdges: { from: string; to: string }[];
+  }): void {
+    void this.panel.webview.postMessage({ type: 'highlightTraversal', payload });
+  }
+
+  private async openNodeFile(file?: string, title?: string): Promise<void> {
+    // Prefer direct file path from graph.json
+    if (file) {
+      const results = await vscode.workspace.findFiles(`**/${file}`, '**/node_modules/**', 1);
+      if (results.length > 0) {
+        const doc = await vscode.workspace.openTextDocument(results[0]!);
+        await vscode.window.showTextDocument(doc, { preview: true });
+        return;
+      }
+    }
+
+    // Fallback: search recursively by slug
+    if (title) {
+      const slug = title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 80);
+      const results = await vscode.workspace.findFiles(`**/nodes/**/${slug}.md`, '**/node_modules/**', 1);
+      if (results.length > 0) {
+        const doc = await vscode.workspace.openTextDocument(results[0]!);
+        await vscode.window.showTextDocument(doc, { preview: true });
+        return;
+      }
+      // Also try flat nodes/ for backward compat
+      const flatResults = await vscode.workspace.findFiles(`**/nodes/${slug}.md`, '**/node_modules/**', 1);
+      if (flatResults.length > 0) {
+        const doc = await vscode.workspace.openTextDocument(flatResults[0]!);
+        await vscode.window.showTextDocument(doc, { preview: true });
+        return;
+      }
+    }
+
+    vscode.window.showWarningMessage(`Node file not found${title ? `: ${title}` : ''}`);
+  }
+
   private async fetchAndSend(): Promise<void> {
-    const result = await runIkaiCli(['graph', '--json']);
+    if (this.isFetching) return;
+    this.isFetching = true;
+    try {
+      await this.doFetch();
+    } finally {
+      this.isFetching = false;
+    }
+  }
+
+  private async doFetch(): Promise<void> {
+    const currentNamespace = await this.getCurrentNamespace();
+    const isInitial = !this.initialLoadDone;
+
+    if (currentNamespace) {
+      if (isInitial) {
+        // Phase 1 — fetch current namespace only (fast); shows full overlay
+        void this.panel.webview.postMessage({
+          type: 'graphLoading',
+          payload: { status: `Loading ${currentNamespace.split('/').pop() ?? currentNamespace}…` },
+        });
+      }
+      const nsResult = await runIkaiCli(['graph', '--namespace', currentNamespace]);
+      if (nsResult.success && nsResult.data) {
+        const json = JSON.stringify(nsResult.data);
+        const hash = await this.hashString(json);
+        if (hash !== this.lastPartialHash) {
+          this.lastPartialHash = hash;
+          void this.panel.webview.postMessage({
+            type: 'graphUpdated',
+            payload: { ...(nsResult.data as object), currentNamespace, partial: true },
+          });
+        } else if (isInitial) {
+          // Even if hash matches, hide the overlay on first load
+          void this.panel.webview.postMessage({ type: 'graphLoading', payload: null });
+        }
+      }
+      if (isInitial) this.initialLoadDone = true;
+      // Phase 2 — lazy-load all namespaces in the background
+      void this.fetchAllNamespaces(currentNamespace, isInitial);
+    } else {
+      if (isInitial) {
+        void this.panel.webview.postMessage({
+          type: 'graphLoading',
+          payload: { status: 'Loading graph…' },
+        });
+      }
+      await this.fetchAllNamespaces(null, isInitial);
+      if (isInitial) this.initialLoadDone = true;
+    }
+  }
+
+  private async fetchAllNamespaces(currentNamespace: string | null, showIndicator: boolean): Promise<void> {
+    if (showIndicator) {
+      void this.panel.webview.postMessage({
+        type: 'graphLoading',
+        payload: { status: 'Loading all namespaces…', background: true },
+      });
+    }
+
+    const result = await runIkaiCli(['graph']);
+
+    if (showIndicator) {
+      void this.panel.webview.postMessage({ type: 'graphLoading', payload: null });
+    }
+
     if (!result.success || !result.data) {
       console.error('[ikai] graph fetch failed:', result.error);
       return;
@@ -67,7 +184,25 @@ export class IKAIGraphPanel {
     if (hash === this.lastHash) return;
     this.lastHash = hash;
 
-    void this.panel.webview.postMessage({ type: 'graphUpdated', payload: result.data });
+    const payload = currentNamespace
+      ? { ...(result.data as object), currentNamespace }
+      : result.data;
+
+    void this.panel.webview.postMessage({ type: 'graphUpdated', payload });
+  }
+
+  private async getCurrentNamespace(): Promise<string | null> {
+    try {
+      const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri;
+      if (!workspaceRoot) return null;
+      const configUri = vscode.Uri.joinPath(workspaceRoot, '.ikai', 'config.yaml');
+      const raw = await vscode.workspace.fs.readFile(configUri);
+      const content = Buffer.from(raw).toString('utf-8');
+      const match = content.match(/^namespace:\s*["']?([^"'\r\n]+?)["']?\s*$/m);
+      return match ? match[1]!.trim() : null;
+    } catch {
+      return null;
+    }
   }
 
   private startPolling(): void {
@@ -79,9 +214,26 @@ export class IKAIGraphPanel {
   }
 
   private async hashString(s: string): Promise<string> {
-    const buf = Buffer.from(s);
-    const hashBuf = buf.slice(0, 64);
-    return hashBuf.toString('base64');
+    return crypto.createHash('sha256').update(s).digest('hex');
+  }
+
+  /** Watch .ikai/graph.json and nodes/ for changes to trigger immediate refresh.
+   *  Debounced 1 s to avoid re-entrancy when the CLI itself writes graph.json. */
+  private watchLocalFiles(): void {
+    const graphWatcher = vscode.workspace.createFileSystemWatcher('**/.ikai/graph.json');
+    const nodesWatcher = vscode.workspace.createFileSystemWatcher('**/nodes/**/*.md');
+
+    const refresh = () => {
+      if (this.watcherDebounce) clearTimeout(this.watcherDebounce);
+      this.watcherDebounce = setTimeout(() => void this.fetchAndSend(), 1000);
+    };
+    graphWatcher.onDidChange(refresh);
+    graphWatcher.onDidCreate(refresh);
+    nodesWatcher.onDidChange(refresh);
+    nodesWatcher.onDidCreate(refresh);
+    nodesWatcher.onDidDelete(refresh);
+
+    this.disposables.push(graphWatcher, nodesWatcher);
   }
 
   private handleMessage(message: { type: string; payload?: unknown }): void {
@@ -95,6 +247,14 @@ export class IKAIGraphPanel {
       if (payload?.id) {
         void vscode.commands.executeCommand('ikai.attachToChat', payload.id);
       }
+      return;
+    }
+
+    if (message.type === 'openNodeFile') {
+      const payload = message.payload as { nodeId?: string; title?: string; namespace?: string; file?: string } | undefined;
+      if (payload) {
+        void this.openNodeFile(payload.file, payload.title);
+      }
     }
   }
 
@@ -102,8 +262,7 @@ export class IKAIGraphPanel {
     const webviewUri = this.panel.webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview.js'),
     );
-    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)))
-      .map(b => b.toString(16).padStart(2, '0')).join('');
+    const nonce = crypto.randomBytes(16).toString('hex');
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -197,7 +356,33 @@ export class IKAIGraphPanel {
     }
     #empty-state.visible { display: flex; }
 
-    /* ── inspector sidebar ── */
+    /* ── loading overlay ── */
+    #loading-overlay {
+      display: none;
+      position: absolute;
+      inset: 0;
+      justify-content: center;
+      align-items: center;
+      flex-direction: column;
+      gap: 12px;
+      background: var(--vscode-editor-background);
+      z-index: 10;
+      pointer-events: none;
+    }
+    #loading-overlay.visible { display: flex; }
+    .spinner {
+      width: 28px;
+      height: 28px;
+      border: 3px solid var(--vscode-panel-border);
+      border-top-color: var(--vscode-progressBar-background, #0e70c0);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .loading-status {
+      font-size: 12px;
+      color: var(--vscode-descriptionForeground);
+    }
     #inspector {
       width: 280px;
       flex-shrink: 0;
@@ -251,6 +436,29 @@ export class IKAIGraphPanel {
       padding: 0 4px;
       color: var(--vscode-foreground);
     }
+    .inspector-actions {
+      margin-top: 12px;
+      display: flex;
+      gap: 6px;
+    }
+    /* ── background loading indicator in toolbar ── */
+    #bg-loading {
+      display: none;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--vscode-descriptionForeground);
+    }
+    #bg-loading.visible { display: flex; }
+    .mini-spinner {
+      width: 10px;
+      height: 10px;
+      border: 2px solid var(--vscode-panel-border);
+      border-top-color: var(--vscode-progressBar-background, #0e70c0);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      flex-shrink: 0;
+    }
   </style>
 </head>
 <body>
@@ -273,11 +481,17 @@ export class IKAIGraphPanel {
       <div class="sep"></div>
       <button id="fit-btn">Fit</button>
       <button id="refresh-btn">Refresh</button>
+      <button id="clear-hl-btn" disabled title="Clear traversal highlight">Clear HL</button>
       <button id="attach-btn" class="primary" disabled>Attach</button>
       <span class="stats"><span id="visible-nodes">0</span> nodes · <span id="visible-edges">0</span> edges</span>
+      <span id="bg-loading"><span class="mini-spinner"></span><span id="bg-loading-text">Loading…</span></span>
     </div>
     <div class="main">
       <div id="graph-container"></div>
+      <div id="loading-overlay" class="visible">
+        <div class="spinner"></div>
+        <div class="loading-status" id="loading-status">Loading&hellip;</div>
+      </div>
       <div id="empty-state">No nodes match filters</div>
       <aside id="inspector">
         <div class="inspector-body" id="inspector-body"></div>

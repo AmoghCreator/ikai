@@ -144,7 +144,52 @@
 
 
 
-- **Filing back without `ikai render`**: After `ikai add node`, the wiki does not update until `ikai render` runs. Always re-render after adding a synthesis node.- **Using `ikai traverse` for ingest or mutations**: `ikai traverse` is read-only. All writes go through `ikai add`, `ikai update`, `ikai ingest`, or `ikai remove`.- **Citing wiki pages instead of nodes**: Wiki pages are rendered projections, not canonical sources. Citations must reference graph nodes (by node ID or title + namespace), not wiki page URLs or file paths.- **Skipping `wiki/index.md` and going straight to `ikai traverse`**: Without the content catalog, the starting node is guessed — a wrong starting node produces a completely irrelevant traversal. Always read `wiki/index.md` first.## Common Pitfalls- **Developer asks "save this" mid-answer**: Keep the synthesis text ready. Create the synthesis node immediately after the developer confirms (Step 4), do not ask them to re-dictate the answer.- **Very large graph / traversal returns hundreds of nodes**: If BFS returns more nodes than can fit in a useful context window, narrow with `--depth 1` first, then explore promising subgraphs selectively rather than loading the entire neighbourhood at once.- **wiki/index.md is missing or empty**: This means `ikai render` has not been run on the current namespace. Ask the developer to run `ikai render` first, then retry the query.  > "The graph contains two conflicting claims: [claim A] (node: 'X') vs [claim B] (node: 'Y'). I cannot arbitrate between them — which do you want to treat as authoritative?"- **Contradictory nodes**: If traversal surfaces two nodes that make conflicting claims (edge type `contradicts` between them, or visibly contradictory body text), surface both to the developer:  Never hallucinate an answer. An admitted gap is better than a fabricated citation.    > "The knowledge base does not currently contain information about [topic]. Would you like me to ingest a source that covers it?"- **No relevant nodes in the graph**: If `wiki/index.md` does not list any page covering the topic, and `ikai traverse` returns zero nodes, the graph does not contain information about it. The agent MUST say so clearly:## Edge CasesReading it takes 10–30 seconds and prevents traversing the wrong subgraph.- Last-updated timestamp per subject- List of node IDs associated with each subject- Link to each subject's wiki page (e.g., `wiki/distributed-systems.md`)- Table of all subjects/topics covered in the wiki`wiki/index.md` is the content catalog rendered by `ikai render`. It typically contains:### What `wiki/index.md` Contains> "The CAP theorem (node: 'CAP Theorem', @amogh/infra) and Raft consensus (node: 'Raft Consensus', @amogh/infra) are connected through the 'Consistency Models' node (@amogh/infra, node ID: consistency-models-003). The CAP theorem establishes that consistency is one of the three trade-off axes; Raft is a protocol designed specifically to provide strong consistency under that constraint."**Step 3 answer**:```# Path: CAP Theorem → Consistency Models → Raft Consensus# Output: cap-theorem-001 → consistency-models-003 → raft-consensus-002ikai traverse --from cap-theorem-001 --to raft-consensus-002 --shortest-path# Step 2: Find shortest path between the two nodes# Node IDs: cap-theorem-001, raft-consensus-002# Found: 'Distributed Systems' page covers both topics# Step 1: Read wiki/index.md```bash**Scenario**: Developer asks "What connects the CAP theorem and the Raft consensus algorithm from my notes?"### Worked Example: Multi-Hop QueryAfter filing back, the synthesis is part of the permanent graph — future sessions can traverse to it and use it as a starting point.```ikai render# Re-render so the new node appears in the wikiikai add edge --from <synthesis-node-id> --to <source-node-id-2> --type derived_fromikai add edge --from <synthesis-node-id> --to <source-node-id-1> --type derived_from# Add edges from the synthesis node to the sources it drew from  --namespace @user/ns  --body "[synthesis text]" \  --title "Connection: [Topic A] and [Topic B]" \ikai add node --type synthesis \# Create the synthesis node```bashIf the answer is a valuable insight that connects multiple existing concepts and the developer wants it preserved:**Step 4 — Optionally file the answer back (synthesis node)**- Offer to ingest a source that would cover it- Acknowledge the gap: "The graph does not contain information about X"**Zero uncited assertions are acceptable.** If the answer requires a claim that cannot be traced to a specific node, either:> "[claim text] [node: '[title]', @namespace]"or inline:> "According to node **'[node title]'** (`@[namespace]/[path]`, node ID: `[id]`), ..."Every factual claim in the answer MUST be backed by a node citation. The citation format is:**Step 3 — Synthesise a cited answer**```ikai traverse --from <node-id> --bfs --depth 2 --json```bashUse `--json` flag to get structured output if parsing programmatically:```ikai traverse --from <node-id-a> --to <node-id-b> --shortest-path# Shortest path between two nodes (useful for "how are X and Y connected?")ikai traverse --from <node-id> --khop 2# K-hop neighbourhood (nodes within N hops of a starting point)ikai traverse --from <node-id> --dfs --depth 3# DFS from a starting node (follow a chain of reasoning)ikai traverse --from <node-id> --bfs --depth 2# BFS from a starting node (explore breadth-first, good for topic neighbourhood)```bashUsing the node IDs identified from `wiki/index.md`, run one or more traversal commands:**Step 2 — Traverse the relevant subgraph**```# Identify: which wiki pages cover the topic? What are the relevant node IDs?# The agent reads wiki/index.md — no CLI command needed, just read the file```bashWithout reading `wiki/index.md` first, the agent may traverse a wrong subgraph, start from the wrong node, or miss the most relevant content entirely.Before running any graph command, read `wiki/index.md`. This file is the content catalog generated by `ikai render`. It maps subjects to wiki page paths and lists node IDs per topic.**Step 1 — Read `wiki/index.md` (MANDATORY — do not skip)**### The Query Loop (Step-by-Step)## Core Knowledge- Implementing or debugging graph traversal source code in `packages/cli/src/graph/` (use `graph-traversal` skill)- Running health checks or lint (use `ikai-maintenance-workflow`)- Adding new source documents to the knowledge base (use `ikai-ingest-workflow`)**DO NOT USE FOR:**- Filing a synthesis answer back into the graph as a new node- Synthesising a cited answer from graph nodes (every claim must reference a node)- Running `ikai traverse` to explore the graph neighbourhood of a topic- Any phrase like "what do I know about", "search my wiki", "find connections between", "answer from the graph", "what does the wiki say about"- Developer asks a factual or analytical question and expects the answer to come from the knowledge base**USE FOR:**## When This Skill Applies# ikai Query Workflow Skill---description: "REQUIRED for graph traversal work in ikai. Use when implementing, debugging, or extending BFS, DFS, k-hop, shortest path, topo-sort, or cycle detection. Triggers: ikai traverse, bfs, dfs, khop, k-hop, shortest-path, topo-sort, cycles, adjacency, TraversalNode, AdjacencyList, packages/cli/src/graph/. Excludes graph store mutations (add/update/remove), ingest operations, and lint analysis."Auto-generated from all feature plans. Last updated: 2026-04-11
+- **Filing back without `ikai render`**: After `ikai add node`, the wiki does not update until `ikai render` runs. Always re-render after adding a synthesis node.
+- **Using `ikai traverse` for ingest or mutations**: `ikai traverse` is read-only. All writes go through `ikai add`, `ikai update`, `ikai ingest`, or `ikai remove`.
+- **Citing wiki pages instead of nodes**: Wiki pages are rendered projections, not canonical sources. Citations must reference graph nodes (by title + short ID), not wiki page URLs or file paths.
+- **Skipping `wiki/index.md` and going straight to `ikai traverse`**: Without the content catalog, the starting node is guessed — a wrong starting node produces a completely irrelevant traversal. Always read `wiki/index.md` first.
+- **Starting traversal at depth 3**: Always start with `--depth 1`. Read results. Only go deeper into specific branches that matter. Bulk-loading the graph wastes context.
+- **Working with raw UUIDs**: Use node titles for reasoning. Use `ikai resolve` or `ikai search` to get short IDs (8-char) for commands. Never put full UUIDs in prose or reasoning.
+## Common Pitfalls
+- **Developer asks "save this" mid-answer**: Create the synthesis node immediately — do not ask them to re-dictate.
+- **Very large graph / traversal returns hundreds of nodes**: Narrow to `--depth 1` first, then drill into promising branches selectively.
+- **wiki/index.md is missing or empty**: Ask the developer to run `ikai render` first.
+- **Contradictory nodes**: Surface both claims and ask the developer which is authoritative.
+- **No relevant nodes in the graph**: Say so clearly. Offer to ingest a source. Never hallucinate.
+## Edge Cases
+
+## LLM-Friendly CLI Usage
+
+All CLI commands support `--llm` for compact, title-centric output optimised for LLM context windows. The `--llm` flag:
+- Replaces full UUIDs with 8-char short IDs
+- Adds `_label` fields with `"Title (shortId) [type]"` format
+- Truncates body/snippet fields to 150 chars
+- Drops timestamp fields (`created_at`, `updated_at`, `last_confirmed_at`)
+
+**Always use `--llm` when running CLI commands.** Example:
+```bash
+ikai search "knowledge graph" --llm
+ikai traverse <short-id> --algo bfs --depth 1 --llm
+ikai explain <short-id> --llm
+ikai hubs --namespace <ns> --limit 5 --llm
+```
+
+### Title-to-ID Resolution
+
+Use `ikai resolve` to convert titles to short IDs:
+```bash
+ikai resolve "CAP Theorem" --llm          # fuzzy match, top 5
+ikai resolve "CAP Theorem" --exact --llm  # exact match
+```
+
+### Iterative Traversal Pattern
+
+1. `ikai explain <id> --llm` — understand the node first
+2. `ikai traverse <id> --algo bfs --depth 1 --llm` — immediate neighbourhood
+3. Read results. Pick the most promising branch.
+4. `ikai traverse <branch-id> --algo dfs --depth 2 --llm` — drill deeper only where needed
+
+Never start with `--depth 3`. Work outward incrementally.
 
 ## Active Technologies
 - TypeScript 5.x (Node.js 20 LTS) + `@supabase/supabase-js`, `@duckdb/node-api`, VS Code Extension API, `force-graph` (webview), Supabase Auth (GitHub/Google OAuth) (001-federated-knowledge-graph)
@@ -191,12 +236,13 @@ ikai is a persistent, compounding knowledge base operated by an AI agent across 
 
 > **Core invariant**: Wiki pages are rendered artifacts. The agent MUST NOT edit `wiki/index.md`, `wiki/log.md`, or any `wiki/*.md` directly. Use `ikai render` to regenerate them from graph state.
 
-### Three Operational Loops
+### Four Operational Loops
 
 | Loop | CLI entry point | When to use |
 |------|----------------|-------------|
 | **Ingest** | `ikai ingest <file>` | Developer provides a new source document to add to the knowledge base |
-| **Query** | `ikai traverse` (after reading `wiki/index.md`) | Developer asks a question that should be answered from the graph |
+| **Connect** | `ikai search` + `ikai analyse` + `ikai add edge` | After ingest, link new nodes into the existing graph; or on demand to discover missed connections |
+| **Query** | `ikai resolve` + `ikai explain` + `ikai traverse` (after reading `wiki/index.md`) | Developer asks a question that should be answered from the graph |
 | **Maintenance** | `ikai lint` | Developer wants to health-check the graph (stale nodes, orphans, backlinks, transitive redundancy) |
 
 ### Navigation Artifact Rule
@@ -208,17 +254,22 @@ ikai is a persistent, compounding knowledge base operated by an AI agent across 
 <skills>
 <skill>
 <name>ikai-ingest-workflow</name>
-<description>REQUIRED for running an ikai ingest session. Use when adding a source document to the knowledge base. Triggers: ikai ingest, ingest session, add source, process article, add to wiki, add to knowledge base. Excludes query and maintenance operations and ingest code debugging.</description>
+<description>REQUIRED for running an ikai ingest session. Use when adding a source document to the knowledge base. Triggers: ikai ingest, ingest session, add source, process article, add to wiki, add to knowledge base. Excludes query, maintenance, and connection-finding operations.</description>
 <file>.github/skills/ikai-ingest-workflow/SKILL.md</file>
 </skill>
 <skill>
 <name>ikai-query-workflow</name>
-<description>REQUIRED for answering questions from the ikai knowledge base. Use when a developer asks a question from the graph. Triggers: ikai traverse, query wiki, what do I know about, search my wiki, find connections, answer from graph, what does the wiki say. Excludes ingest and maintenance operations and graph traversal code debugging.</description>
+<description>REQUIRED for answering questions from the ikai knowledge base. Use when a developer asks a question from the graph. Triggers: ikai traverse, query wiki, what do I know about, search my wiki, find connections between, answer from graph, what does the wiki say. Excludes ingest, maintenance, and connection-finding operations.</description>
 <file>.github/skills/ikai-query-workflow/SKILL.md</file>
 </skill>
 <skill>
+<name>ikai-connect-workflow</name>
+<description>REQUIRED for finding and creating connections between nodes in the knowledge graph. Use after ingest to link new nodes, or on demand to discover missed connections. Triggers: connect nodes, find connections, link documents, cast the net, cross-namespace connections, connect these documents, relate nodes, missed links, what connections am I missing, link up the graph. Excludes ingest (document processing), query (answering questions), and structural health (stale/orphan/backlink).</description>
+<file>.github/skills/ikai-connect-workflow/SKILL.md</file>
+</skill>
+<skill>
 <name>ikai-maintenance-workflow</name>
-<description>REQUIRED for running an ikai maintenance session. Use when health-checking the graph, finding missed links, or resolving stale/orphan/backlink issues. Triggers: ikai lint, ikai analyse link-predict, maintenance session, health check, missed links, find connections, stale nodes, orphan nodes, backlinks, clean up wiki, fix graph, graph health. Excludes ingest loop and query loop operations.</description>
+<description>REQUIRED for running an ikai maintenance session. Use when health-checking the graph or resolving stale/orphan/backlink issues. Triggers: ikai lint, maintenance session, health check, stale nodes, orphan nodes, backlinks, clean up wiki, fix graph, graph health. Excludes ingest, query, and connection-finding operations.</description>
 <file>.github/skills/ikai-maintenance-workflow/SKILL.md</file>
 </skill>
 <skill>

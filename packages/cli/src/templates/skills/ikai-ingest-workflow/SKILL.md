@@ -1,6 +1,6 @@
 ---
 name: ikai-ingest-workflow
-description: "REQUIRED for running an ikai ingest session. Use when a developer asks to add a source document to their knowledge base, process an article, or grow the wiki. Triggers: ikai ingest, ingest session, add source, process article, add to wiki, add to knowledge base, ingest this file. Excludes query and maintenance operations (use ikai-query-workflow or ikai-maintenance-workflow instead). Excludes debugging ingest pipeline code (use ingest-pipeline skill)."
+description: "REQUIRED for running an ikai ingest session. Use when a developer asks to add a source document to their knowledge base, process an article, or grow the wiki. Triggers: ikai ingest, ingest session, add source, process article, add to wiki, add to knowledge base, ingest this file. Excludes query, maintenance, and connection-finding operations (use ikai-query-workflow, ikai-maintenance-workflow, or ikai-connect-workflow instead). Excludes debugging ingest pipeline code (use ingest-pipeline skill)."
 ---
 
 # ikai Ingest Workflow Skill
@@ -19,6 +19,13 @@ description: "REQUIRED for running an ikai ingest session. Use when a developer 
 - Debugging or extending ingest pipeline source code in `packages/cli/src/ingest/` (use `ingest-pipeline` skill)
 
 ## Core Knowledge
+
+### Design Principles
+
+1. **Title-first** — Work with node titles, not UUIDs. Use `ikai resolve` to look up IDs when needed.
+2. **Use `--llm` for CLI output** — Commands support `--llm` for compact output. Use it when reading command results.
+3. **Quality over quantity** — A well-distilled `concept` node with 150 words beats a copy-pasted `section` with 800 words. Extraction quality matters more than node count.
+4. **Layer 1 first, Layer 2 second** — Complete the structural skeleton before adding semantic overlay. Never mix the two passes.
 
 ### The Ingest Loop (Step-by-Step)
 
@@ -51,7 +58,45 @@ If the namespace is not initialized, run `ikai init <name>` first.
 
 `ikai ingest` requires `--extracted <json-path>`. The CLI does **not** perform AI extraction itself — the agent must produce the extraction JSON before calling `ikai ingest`.
 
-Read the source document and generate an extraction JSON file at `raw/<source-name>.extraction.json` in this schema:
+Read the source document in **two layers** and generate an extraction JSON file at `raw/<source-name>.extraction.json`.
+
+---
+
+#### Layer 1 — Section skeleton (structural)
+
+Every heading-delimited section becomes exactly one `section` node. No section may be omitted.
+
+- Use the heading text verbatim as `title`. Include the full section body unchanged — section nodes are the archival record of the source.
+- Set `section_index` (1-based sequential position), `heading_level` (1=`#`, 2=`##`, etc.), and `parent_section_title` for child sections.
+- Do NOT add `derived_from` or `extends` edges for sections — the CLI auto-creates those.
+
+#### Layer 2 — Knowledge overlay (semantic)
+
+After completing Layer 1, re-read each section. For each distinct concept, claim, tool, practice, framework, or entity mentioned, create a typed node with a **distilled** body:
+
+| Source content | Node type | Body target |
+|---|---|---|
+| An idea, principle, or practice | `concept` | ≤200 words — synthesize the core idea |
+| An assertion, finding, or hypothesis with evidence | `claim` | ≤150 words — the claim + its justification |
+| A concrete thing: tool, person, org, standard | `entity` | ≤100 words — what it is and why it matters here |
+
+**Distillation rule**: Concept/claim/entity bodies must be your synthesis of the idea — not copied text from the source. Ask: "if someone never reads the original, can they understand this concept from this node body?" If yes, it's distilled. If it's just a rephrased quote, it's not.
+
+Then add edges **between** concept/claim/entity nodes:
+- `defines` — when a concept formally introduces or explains another
+- `supports` — when a claim provides evidence for another claim or concept
+- `extends` — when a concept specializes or builds on another
+- `contradicts` — when two claims are genuinely in conflict
+- `mentions` — when a section or concept references another in passing
+
+And add edges from concept/claim/entity nodes **back to the sections they appear in**:
+- Use `derived_from` — e.g., concept "Spec-First" derived_from section "The Specification Spectrum"
+
+> **Quality bar**: Look at `raw/karpathy-llm-wiki.extraction.json` for target style. Note how every node has a typed, distilled body and how edges carry semantic meaning. The SDD extraction (`raw/spec-driven-development-2602.00180.extraction.json`) is the anti-pattern — 28 `section` nodes with verbatim bodies and 18 sparse edges.
+
+---
+
+**Full extraction JSON schema:**
 
 ```json
 {
@@ -65,90 +110,52 @@ Read the source document and generate an extraction JSON file at `raw/<source-na
       "heading_level": 2
     },
     {
-      "title": "Subsection Title",
-      "type": "section",
-      "body": "Full verbatim content of this subsection.",
-      "section_index": 2,
-      "heading_level": 3,
-      "parent_section_title": "Section Heading Title"
+      "title": "Core Concept Name",
+      "type": "concept",
+      "body": "Synthesized explanation of the concept in ≤200 words. Your words, not the source's."
+    },
+    {
+      "title": "Key Claim About X",
+      "type": "claim",
+      "body": "The assertion and the evidence supporting it, ≤150 words."
+    },
+    {
+      "title": "Tool or Framework Name",
+      "type": "entity",
+      "body": "What it is, what it does, why it matters in this source's context. ≤100 words."
     }
   ],
   "proposed_edges": [
     {
-      "from_title": "Section A",
-      "to_title": "Section B",
-      "type": "supports",
-      "weight": 0.8
+      "from_title": "Core Concept Name",
+      "to_title": "Section Heading Title",
+      "type": "derived_from",
+      "weight": 0.9
     },
     {
-      "from_title": "Section A",
-      "to_id": "existing-node-uuid-from-search",
+      "from_title": "Core Concept Name",
+      "to_title": "Related Concept",
       "type": "supports",
-      "weight": 0.7
+      "weight": 0.8
     }
   ]
 }
 ```
 
-**Extraction rules — non-negotiable:**
-- **Every heading-delimited section becomes exactly one `section` node.** No section may be omitted.
-- Use the heading text verbatim as `title`. Include the full section body unchanged as `body`.
-- Set `section_index` to the sequential position in the document (1-based).
-- Set `heading_level` to the Markdown heading level (1=`#`, 2=`##`, 3=`###`, etc.).
-- Set `parent_section_title` to the nearest ancestor section's title (omit if top-level).
-- There is no node count limit — if the document has 40 sections, produce 40 `section` nodes.
-- Do NOT add other node types during Step 1. Synthesised `concept`, `claim`, and `entity` nodes go in a separate ingest pass.
-
-`proposed_edges` supports two forms:
-- **Intra-document edge** — use `to_title` (title of another node in this extraction batch)
-- **Cross-graph edge** — use `to_id` (UUID of an existing node found via `ikai search`); `to_title` is omitted
+`proposed_edges` uses `to_title` to reference another node in this extraction batch. Cross-graph edges (connecting to existing nodes outside this document) are handled separately by `ikai-connect-workflow` after ingest.
 
 Valid node types: `concept`, `claim`, `entity`, `source`, `synthesis`, `section`.  
 Valid edge types: `contradicts`, `supports`, `defines`, `extends`, `derived_from`, `mentions`, `proposes_change_to`.
 
-> **Auto-created edges**: The CLI automatically creates `derived_from` edges from every node to the source node, and `extends` edges from each child section to its `parent_section_title`. Do NOT add these to `proposed_edges`.
+> **Auto-created edges**: The CLI automatically creates `derived_from` edges from every node to the source node, `extends` edges from each child section to its `parent_section_title`, and `defines` edges from each parent section to its children. Do NOT add these to `proposed_edges`.
 
-**Step 1.5 — Cross-graph relation discovery (MANDATORY — do not skip)**
+**Extraction quality checklist — verify before finalizing:**
+- [ ] Type diversity: <70% of nodes are `section` (the rest are `concept`/`claim`/`entity`)
+- [ ] Edge density: ≥0.8 intra-document edges per node (excluding auto-created edges)
+- [ ] Body conciseness: `concept`/`claim`/`entity` bodies average ≤200 words
+- [ ] Edge type diversity: ≥3 distinct edge types used
 
-Before writing the final extraction JSON, the agent MUST search the full knowledge graph for nodes that are conceptually related to the proposed nodes. This is what connects newly ingested content to the rest of the network — without this step, every ingest is an isolated island.
-
-**Procedure:**
-
-1. From the `proposed_nodes` titles and bodies, extract 3–8 high-signal keywords or short phrases (noun phrases, named concepts, technical terms — not generic words like "data" or "system").
-
-2. For each keyword, run:
-   ```bash
-   ikai search "<keyword>" --json
-   ```
-   The results span **all namespaces and all users** in the database.
-
-3. For each returned node that is semantically related to one of your proposed nodes, decide:
-   - Is there a meaningful relationship? If yes, determine the edge type from the valid set: `contradicts | supports | defines | extends | derived_from | mentions | proposes_change_to`
-   - Use `to_id` (the existing node's UUID from the search result) in the edge — not `to_title`
-
-4. Add those cross-graph edges to `proposed_edges` alongside the intra-document edges.
-
-**Example:**
-```bash
-# Proposed node: "Attention Mechanism"
-ikai search "attention mechanism" --json
-ikai search "transformer architecture" --json
-ikai search "self-attention" --json
-# → returns nodes from other users' namespaces, e.g.:
-#   [a3f1...] "Transformer Architecture" (@bob/ml-notes) [concept]
-#   [c9d2...] "Scaled Dot-Product Attention" (@alice/papers) [concept]
-```
-Then add to `proposed_edges`:
-```json
-{ "from_title": "Attention Mechanism", "to_id": "a3f1...", "type": "extends", "weight": 0.85 },
-{ "from_title": "Attention Mechanism", "to_id": "c9d2...", "type": "supports", "weight": 0.80 }
-```
-
-**Rules for cross-graph edges:**
-- Only add an edge if the relationship is meaningfully justified — not every keyword match warrants a link
-- Prefer `supports`, `extends`, `mentions` for broadly related nodes; use `contradicts` only if the content genuinely conflicts; use `derived_from` if the existing node is a direct conceptual ancestor
-- Do not add cross-graph edges for `source`-type nodes — only for `concept`, `claim`, `entity`, `synthesis`, `section`
-- If `ikai search` returns 0 results for all keywords, proceed without cross-graph edges and note this in the session log
+> **Cross-graph connections are NOT part of ingest.** After ingest, use `ikai-connect-workflow` to find connections between the newly ingested nodes and the rest of the knowledge graph. Ingest only processes the document itself.
 
 **Step 2 — Run ingest**
 ```bash
@@ -161,7 +168,7 @@ The CLI stores the raw source, computes SHA-256 content hash, runs Jaccard title
 **Step 3 — Handle dedup candidates** *(if any)*
 
 If the CLI surfaces near-duplicate nodes (title similarity above the configured threshold), the agent MUST:
-1. Present each candidate pair clearly: `new node title` vs `existing node title (node ID)`
+1. Present each candidate pair clearly: `new node title` vs **existing node title** `prefix`
 2. State the similarity score
 3. Ask the developer to choose for EACH candidate:
    - **merge** — fold the new content into the existing node (`ikai update node <id> --body ...`)
@@ -183,8 +190,9 @@ Regenerates all wiki pages affected by the ingest. `wiki/index.md` and `wiki/log
 The most recent entry in `~/.ikai-data/log.md` will list: timestamp, source file ingested, nodes created/updated, and wiki pages regenerated.
 
 **Step 6 — Report to developer**
-Summarise: how many nodes were added, which existing nodes were updated or merged, and which wiki pages changed. Example:
+Summarise: how many nodes were added, which wiki pages changed. Then suggest running connect:
 > "Ingest complete. Added 3 nodes (2 concepts, 1 source). Updated wiki page 'Distributed Systems'. Session logged at 2026-04-10T14:23."
+> "Want me to find connections between the new nodes and the rest of your graph? (This uses the connect workflow.)"
 
 ### Namespace Check (Before Ingest)
 
@@ -197,12 +205,15 @@ If no namespace is active, run `ikai init <name>` first. Never ingest into an un
 ### What ikai ingest Produces
 
 - A `source` node (type `source`) representing the file itself with its content hash
-- One `section` node per heading-delimited section — every section, no exceptions
+- One `section` node per heading-delimited section — every section, no exceptions (Layer 1)
+- `concept`, `claim`, and `entity` nodes for the key ideas within the source (Layer 2)
 - `derived_from` edges from every node → source node (auto-created by the CLI)
 - `extends` edges from each child section → its parent section (auto-created by the CLI)
-- Any additional edges specified in `proposed_edges` (semantic relationships, cross-graph links)
-- An entry appended to `~/.ikai-data/log.md` (the machine operation log)
-- Wiki pages rendered per node under `wiki/` by the subsequent `ikai render --all` step
+- `defines` edges from each parent section → its child sections (auto-created by the CLI)
+- Any additional intra-document edges specified in `proposed_edges` (semantic relationships within the source)
+- An entry appended to `wiki/log.md` in your namespace directory
+
+> **Cross-graph connections**: Ingest does not create connections to existing nodes outside the document. After ingest, run the `ikai-connect-workflow` to link the new nodes into the broader graph.
 
 ### After Ingest: What NOT to Do
 
@@ -215,7 +226,7 @@ If no namespace is active, run `ikai init <name>` first. Never ingest into an un
 - **New namespace / first ingest (no existing nodes)**: If this is the developer's first ingest into a namespace, `ikai lint --orphans` run afterward will flag every node (all are unconnected). This is expected behaviour. Skip orphan lint until at least 5 nodes exist and advise the developer: "Orphan lint is most useful after the graph has a few connected nodes."
 
 - **Contradiction on ingest**: If an extracted node has content that conflicts with an existing node (e.g., a `claim` node that contradicts a stored claim), the agent MUST surface the conflict explicitly:
-  > "The new node 'CAP theorem applies to all distributed systems' conflicts with existing node 'CAP theorem is a trade-off, not a universal constraint' (node ID: abc123). Which claim should win?"
+  > "The new node 'CAP theorem applies to all distributed systems' conflicts with existing node **CAP theorem is a trade-off, not a universal constraint** `abc12345`. Which claim should win?"
 
 ## ikai Command Reference (Ingest-Relevant)
 
@@ -236,14 +247,6 @@ ikai ingest <file> --namespace <ns> --extracted <json>
   # --namespace  — target namespace (from .ikai/config.yaml)
   # --extracted  — path to the agent-produced extraction JSON
   # --json       — machine-readable output
-```
-
-### Search (to find cross-graph edges during Step 1.5)
-
-```bash
-ikai search "<keyword>" --json          # token-based: matches ANY word in the query
-ikai search "<keyword>" --limit <n>     # default limit 30, max 100
-# Results span ALL namespaces. Use node UUIDs as to_id in proposed_edges.
 ```
 
 ### Node mutations (used at dedup / merge step)
@@ -281,13 +284,24 @@ ikai render --namespace <ns>         # regenerate only changed pages
 
 ## Common Pitfalls
 
+### Shared Formatting Rules (all ikai workflows)
+
+These rules apply to all user-facing output from any ikai workflow skill.
+
+**Citation format**: When referencing a node in output to the developer, use the node title in bold with the first 8 hex chars of the UUID in backticks: **Node Title** `first8hex`. NEVER put full UUIDs in prose — they are implementation details.
+
+**Operational traces**: NEVER expose internal retrieval mechanics. Do not mention failed commands, fallback attempts, retries, or session/cache state ("Already in context", "No traversal needed"). Present results as if retrieval was seamless.
+
+**Prefix IDs**: `ikai traverse` and its subcommands (`parents`, `children`, `tree`, `explain`, `context`) accept prefix IDs (e.g. `d6d7b833` instead of the full UUID). The CLI resolves the prefix automatically. If the prefix is ambiguous, the CLI returns `AMBIGUOUS_PREFIX` — provide more characters.
+
+**`ikai search` flags**: `ikai search` accepts `--namespace <ns>` as a client-side post-filter. It searches all namespaces by default and filters results after retrieval.
+
 - **Skipping `ikai render --all` after ingest**: The wiki is stale until render runs. Always run `ikai render --all --namespace <ns>` before reporting to the developer or reading `~/.ikai-data/log.md`.
 - **Running `ikai render` before resolving all dedup candidates**: If any candidate was left undecided, the graph may contain duplicate nodes. Complete dedup review first.
 - **Confusing "supporting reference" skills**: The `ingest-pipeline` skill describes the TypeScript source code internals. This skill (`ikai-ingest-workflow`) describes the operational workflow. They are different.
 - **Missing the namespace mount check**: `ikai ingest` against an unmounted namespace will fail with an unhelpful error. Always verify with `ikai graph --status --namespace <ns>` first.
 - **Uppercase in namespace**: Namespaces must be lowercase (`@owner/project`). `@devuser/KarpGist` → `@devuser/karpgist`. The error message now includes the corrected form.
 - **Forgetting `--extracted`**: `ikai ingest` will refuse without `--extracted`. The agent must generate the extraction JSON (Step 1) before running the CLI.
-- **Skipping Step 1.5 (cross-graph search)**: Every ingest that skips Step 1.5 creates an isolated island with no connections to the rest of the knowledge graph. Always run `ikai search` for the key concepts before finalising `proposed_edges`.
-- **Using `to_title` for cross-graph edges**: `to_title` is only for nodes within the current extraction batch. For existing nodes found via `ikai search`, always use `to_id` with the node's UUID. Using `to_title` for a cross-graph edge will either silently create a duplicate node or fail to link correctly.
+- **Trying to add cross-graph connections during ingest**: Ingest only processes the document itself. Use `ikai-connect-workflow` after ingest to link the new nodes into the broader graph.
 - **Skipping sections**: Every heading-delimited section MUST become a node. Do not omit sections that seem short or unimportant — completeness is the invariant.
 - **Using invalid edge types**: Valid edge types are `contradicts | supports | defines | extends | derived_from | mentions | proposes_change_to`. Do not use `related_to` or `part_of` — the CLI will reject them with `VALIDATION_ERROR`.

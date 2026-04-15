@@ -87,6 +87,18 @@ export function rebuildGraphIndex(namespaceRoot: string, namespace: string): Gra
     }
   }
 
+  // Preserve edges from existing graph.json that reference valid nodes but
+  // were not found in frontmatter (guards against data loss from older ingests
+  // that wrote edges only to graph.json).
+  const ikaiDir = join(namespaceRoot, '.ikai');
+  const existingIndex = readGraphIndex(ikaiDir);
+  const validNodeIds = new Set(index.nodes.map((n) => n.id));
+  for (const edge of existingIndex.edges) {
+    if (!validNodeIds.has(edge.from) || !validNodeIds.has(edge.to)) continue;
+    if (index.edges.some((e) => e.id === edge.id)) continue;
+    index.edges.push(edge);
+  }
+
   return index;
 }
 

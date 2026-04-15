@@ -1,7 +1,6 @@
 import { Command } from 'commander';
-import { OutputFormatter } from '../output/formatter.js';
 import { requireAuth } from '../auth/token.js';
-import { getStore } from '../index.js';
+import { getStore, createFormatter } from '../index.js';
 import { program } from '../index.js';
 
 export function registerSearchCommand(prog: Command): void {
@@ -12,8 +11,9 @@ export function registerSearchCommand(prog: Command): void {
     .option('--namespace <ns>', 'Filter results to a specific namespace')
     .option('--remote', 'Query remote store directly')
     .option('--json', 'Output as JSON')
-    .action(async (query: string, opts: { limit: string; namespace?: string; remote?: boolean; json?: boolean }) => {
-      const fmt = new OutputFormatter(opts.json ?? false);
+    .option('--llm', 'Compact output for LLM context')
+    .action(async (query: string, opts: { limit: string; namespace?: string; remote?: boolean; json?: boolean; llm?: boolean }) => {
+      const fmt = createFormatter(opts);
       requireAuth();
 
       const limit = Math.max(1, Math.min(100, parseInt(opts.limit, 10) || 30));

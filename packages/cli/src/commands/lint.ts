@@ -1,12 +1,11 @@
 import { Command } from 'commander';
-import { OutputFormatter } from '../output/formatter.js';
 import { requireAuth } from '../auth/token.js';
 import { buildAdjacencyList } from '../graph/adjacency.js';
 import { detectCycles } from '../graph/cycles.js';
 import { detectOrphans } from '../lint/orphans.js';
 import { detectStaleNodes } from '../lint/stale.js';
 import { detectMissingBacklinks } from '../lint/backlinks.js';
-import { getStore } from '../index.js';
+import { getStore, createFormatter } from '../index.js';
 import { program } from '../index.js';
 import { findNamespaceRoot, readNamespaceConfig } from '../local/namespace-config.js';
 import { readGraphIndex, writeGraphIndex, rebuildGraphIndex } from '../local/graph-index.js';
@@ -21,14 +20,16 @@ export function registerLintCommand(prog: Command): void {
     .option('--suggest', 'Include suggested questions in output')
     .option('--show-proposals', 'Include open proposal nodes in output')
     .option('--json', 'Output as JSON')
+    .option('--llm', 'Compact output for LLM context')
     .action(async (opts: {
       namespace?: string;
       sync?: boolean;
       suggest?: boolean;
       showProposals?: boolean;
       json?: boolean;
+      llm?: boolean;
     }) => {
-      const fmt = new OutputFormatter(opts.json ?? false);
+      const fmt = createFormatter(opts);
 
       // --sync: rebuild graph.json from .md files before linting
       if (opts.sync) {

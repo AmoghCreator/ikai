@@ -1,46 +1,80 @@
-import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'fs';
+import { writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 import type { Node } from '../schema/types.js';
+import { slugify, firstSentence } from './wiki.js';
 
-function getWikiDir(namespace?: string): string {
-  const base = join(homedir(), '.ikai-data', 'wiki');
-  if (namespace) {
-    const dir = join(base, namespace.replace('/', '_'));
-    mkdirSync(dir, { recursive: true });
-    return dir;
-  }
+function getWikiBaseDir(outputDir?: string): string {
+  const base = outputDir ?? join(homedir(), '.ikai-data', 'wiki');
   mkdirSync(base, { recursive: true });
   return base;
 }
 
 /**
  * index.md maintenance — T036
- * Regenerate content-oriented catalog grouped by namespace.
+ * Regenerate content-oriented catalog grouped by namespace then type.
+ * Each entry shows: linked title, one-line summary, short ID, type badge.
+ * outputDir: project wiki/ dir (local-first) or ~/.ikai-data/wiki/ (cloud).
  */
 export async function regenerateIndex(
   nodesByNamespace: Map<string, Node[]>,
+  outputDir?: string,
 ): Promise<string> {
-  const indexPath = join(getWikiDir(), 'index.md');
+  const base = getWikiBaseDir(outputDir);
+  const indexPath = join(base, 'index.md');
+
   const lines: string[] = [
-    '# IKAI Knowledge Graph Index',
+    '# Knowledge Graph Index',
     '',
     `*Generated: ${new Date().toISOString()}*`,
     '',
   ];
 
   for (const [namespace, nodes] of nodesByNamespace) {
-    lines.push(`## ${namespace}`, '');
-    // Group by type
-    const byType = new Map<string, Node[]>();
-    for (const node of nodes) {
-      if (!byType.has(node.type)) byType.set(node.type, []);
-      byType.get(node.type)!.push(node);
+    const conceptLike = nodes.filter((n) => ['concept', 'claim', 'entity', 'synthesis', 'question'].includes(n.type));
+    const sections = nodes.filter((n) => n.type === 'section');
+    const sources = nodes.filter((n) => n.type === 'source');
+
+    lines.push(
+      `## ${namespace}`,
+      '',
+      `${nodes.length} nodes · ${conceptLike.length} knowledge · ${sections.length} sections · ${sources.length} sources`,
+      '',
+    );
+
+    // Knowledge nodes first (most useful for query)
+    if (conceptLike.length > 0) {
+      lines.push('### Knowledge nodes', '');
+      // Sort: concepts, then claims, then entities, then synthesis, then questions
+      const order = ['concept', 'claim', 'entity', 'synthesis', 'question'];
+      const sorted = [...conceptLike].sort(
+        (a, b) => order.indexOf(a.type) - order.indexOf(b.type),
+      );
+      for (const node of sorted) {
+        const slug = slugify(node.title);
+        const summary = node.body ? firstSentence(node.body) : '';
+        const badge = `\`${node.type}\``;
+        lines.push(`- [${node.title}](${slug}.md) ${badge} \`${node.id.slice(0, 8)}\` — ${summary}`);
+      }
+      lines.push('');
     }
-    for (const [type, typeNodes] of byType) {
-      lines.push(`### ${type}`, '');
-      for (const node of typeNodes) {
-        lines.push(`- [${node.title}](./${namespace.replace('/', '_')}/${nodeSlug(node.title)}.md) \`${node.id.slice(0, 8)}\``);
+
+    // Source documents (useful for ingest provenance)
+    if (sources.length > 0) {
+      lines.push('### Source documents', '');
+      for (const node of sources) {
+        const slug = slugify(node.title);
+        lines.push(`- [${node.title}](${slug}.md) \`${node.id.slice(0, 8)}\``);
+      }
+      lines.push('');
+    }
+
+    // Sections — collapsed by default, useful for drill-down
+    if (sections.length > 0) {
+      lines.push('### Sections', '');
+      for (const node of sections) {
+        const slug = slugify(node.title);
+        lines.push(`- [${node.title}](${slug}.md) \`${node.id.slice(0, 8)}\``);
       }
       lines.push('');
     }
@@ -48,12 +82,4 @@ export async function regenerateIndex(
 
   writeFileSync(indexPath, lines.join('\n'), 'utf-8');
   return indexPath;
-}
-
-function nodeSlug(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, '')
-    .replace(/\s+/g, '-')
-    .slice(0, 80);
 }

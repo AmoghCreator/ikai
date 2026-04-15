@@ -1,9 +1,8 @@
 import { Command } from 'commander';
-import { OutputFormatter } from '../output/formatter.js';
 import { requireAuth } from '../auth/token.js';
 import { isValidNamespace, namespaceError } from '../schema/validation.js';
 import { buildAdjacencyList } from '../graph/adjacency.js';
-import { getStore } from '../index.js';
+import { getStore, createFormatter } from '../index.js';
 import { program } from '../index.js';
 
 export function registerHubsCommand(prog: Command): void {
@@ -14,8 +13,9 @@ export function registerHubsCommand(prog: Command): void {
     .option('--limit <n>', 'Number of hubs to return', '20')
     .option('--remote', 'Query remote store directly')
     .option('--json', 'Output as JSON')
-    .action(async (opts: { namespace: string; limit: string; remote?: boolean; json?: boolean }) => {
-      const fmt = new OutputFormatter(opts.json ?? false);
+    .option('--llm', 'Compact output for LLM context')
+    .action(async (opts: { namespace: string; limit: string; remote?: boolean; json?: boolean; llm?: boolean }) => {
+      const fmt = createFormatter(opts);
       requireAuth();
 
       if (!isValidNamespace(opts.namespace)) {

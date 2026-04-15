@@ -1,0 +1,1 @@
+/home/ascii_heart/ikai/packages/cli/dist/index.js

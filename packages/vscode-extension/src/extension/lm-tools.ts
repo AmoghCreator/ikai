@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { runIkaiCli } from './cli-runner.js';
+import { IKAIGraphPanel } from './graph-panel.js';
 
 /**
  * Register Language Model Tools — T070
@@ -37,6 +38,38 @@ export function registerLanguageModelTools(context: vscode.ExtensionContext): vo
         }
         return new vscode.LanguageModelToolResult([
           new vscode.LanguageModelTextPart(JSON.stringify(result.data, null, 2)),
+        ]);
+      },
+    }),
+
+    vscode.lm.registerTool('ikai_highlight_traversal', {
+      async invoke(
+        request: vscode.LanguageModelToolInvocationOptions<{
+          visited_node_ids: string[];
+          cited_node_ids?: string[];
+          path_edges?: { from: string; to: string }[];
+        }>,
+      ): Promise<vscode.LanguageModelToolResult> {
+        const { visited_node_ids, cited_node_ids = [], path_edges = [] } = request.input;
+        const panel = IKAIGraphPanel.currentPanel;
+        if (!panel) {
+          return new vscode.LanguageModelToolResult([
+            new vscode.LanguageModelTextPart(
+              'Graph panel is not open. Ask the user to run "IKAI: Show Knowledge Graph" first.',
+            ),
+          ]);
+        }
+        panel.sendHighlight({
+          visitedNodeIds: visited_node_ids,
+          citedNodeIds: cited_node_ids,
+          pathEdges: path_edges,
+        });
+        return new vscode.LanguageModelToolResult([
+          new vscode.LanguageModelTextPart(
+            `Highlighted ${visited_node_ids.length} traversed node(s), ` +
+            `${cited_node_ids.length} cited node(s), ` +
+            `${path_edges.length} path edge(s) on the knowledge graph.`,
+          ),
         ]);
       },
     }),

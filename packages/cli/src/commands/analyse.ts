@@ -1,8 +1,7 @@
 import { Command } from 'commander';
-import { OutputFormatter } from '../output/formatter.js';
 import { requireAuth } from '../auth/token.js';
 import { isValidNamespace, namespaceError } from '../schema/validation.js';
-import { getStore } from '../index.js';
+import { getStore, createFormatter } from '../index.js';
 import { program } from '../index.js';
 import { computeBetweenness } from '../analysis/betweenness.js';
 import { findArticulationPoints } from '../analysis/articulation.js';
@@ -68,13 +67,15 @@ export function registerAnalyseCommand(prog: Command): void {
     .requiredOption('--algo <algorithm>', `Algorithm to run (${ALGORITHMS.join('|')})`)
     .option('--limit <n>', 'Limit results (for ranked outputs)', '20')
     .option('--json', 'Output as JSON')
+    .option('--llm', 'Compact output for LLM context')
     .action(async (opts: {
       namespace: string;
       algo: string;
       limit: string;
       json?: boolean;
+      llm?: boolean;
     }) => {
-      const fmt = new OutputFormatter(opts.json ?? false);
+      const fmt = createFormatter(opts);
       requireAuth();
 
       if (!isValidNamespace(opts.namespace)) {

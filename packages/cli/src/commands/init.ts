@@ -1,6 +1,7 @@
 import { Command } from 'commander';
-import { mkdirSync, existsSync } from 'fs';
-import { join, resolve, basename } from 'path';
+import { mkdirSync, existsSync, copyFileSync, readFileSync, writeFileSync } from 'fs';
+import { join, resolve, basename, dirname } from 'path';
+import { fileURLToPath } from 'url';
 import { OutputFormatter } from '../output/formatter.js';
 import { loadAuth } from '../auth/token.js';
 import {
@@ -12,6 +13,45 @@ import { writeGraphIndex, emptyIndex } from '../local/graph-index.js';
 import { registerNamespace } from '../local/namespace-registry.js';
 import { readRemotesConfig } from '../local/remote-config.js';
 import type { NamespaceConfig } from '../schema/types.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+// Templates live at src/templates/ relative to this file (or dist/templates/ in built output)
+const TEMPLATES_DIR = join(__dirname, '..', 'templates');
+
+/**
+ * Copy a template file to a destination only if the destination does not exist.
+ * Returns true if the file was written, false if it was skipped.
+ */
+function copyTemplateIfAbsent(templateRelPath: string, destPath: string): boolean {
+  if (existsSync(destPath)) return false;
+  const srcPath = join(TEMPLATES_DIR, templateRelPath);
+  if (!existsSync(srcPath)) return false;
+  mkdirSync(dirname(destPath), { recursive: true });
+  copyFileSync(srcPath, destPath);
+  return true;
+}
+
+/**
+ * Append the <skills> XML block to an existing copilot-instructions.md that
+ * doesn't yet contain one. Does nothing if the block is already present.
+ */
+function appendSkillsBlockIfMissing(destPath: string): boolean {
+  const existing = readFileSync(destPath, 'utf-8');
+  if (existing.includes('<skills>')) return false;
+
+  const templatePath = join(TEMPLATES_DIR, 'copilot-instructions.md');
+  if (!existsSync(templatePath)) return false;
+  const template = readFileSync(templatePath, 'utf-8');
+
+  const skillsStart = template.indexOf('<skills>');
+  const skillsEnd = template.indexOf('</skills>');
+  if (skillsStart === -1 || skillsEnd === -1) return false;
+
+  const skillsBlock = template.slice(skillsStart, skillsEnd + '</skills>'.length);
+  writeFileSync(destPath, existing.trimEnd() + '\n\n' + skillsBlock + '\n', 'utf-8');
+  return true;
+}
 
 export function registerInitCommand(prog: Command): void {
   prog
@@ -85,10 +125,65 @@ export function registerInitCommand(prog: Command): void {
       // Register in global namespace registry
       registerNamespace(namespace, targetDir, selectedRemote);
 
+      // Scaffold .github/ with agent instructions and skill files
+      const githubDir = join(targetDir, '.github');
+      const skillsDir = join(githubDir, 'skills');
+      const copilotInstructionsPath = join(githubDir, 'copilot-instructions.md');
+      const scaffolded: string[] = [];
+      const skipped: string[] = [];
+
+      // copilot-instructions.md — copy if absent, append skills block if present but missing it
+      if (!existsSync(copilotInstructionsPath)) {
+        if (copyTemplateIfAbsent('copilot-instructions.md', copilotInstructionsPath)) {
+          scaffolded.push('.github/copilot-instructions.md');
+        }
+      } else if (appendSkillsBlockIfMissing(copilotInstructionsPath)) {
+        scaffolded.push('.github/copilot-instructions.md (skills block appended)');
+      } else {
+        skipped.push('.github/copilot-instructions.md (already has <skills> block)');
+      }
+
+      // CLAUDE.md and AGENTS.md at the project root
+      for (const agentFile of ['CLAUDE.md', 'AGENTS.md']) {
+        const dest = join(targetDir, agentFile);
+        if (copyTemplateIfAbsent(agentFile, dest)) {
+          scaffolded.push(agentFile);
+        } else {
+          skipped.push(`${agentFile} (already exists)`);
+        }
+      }
+
+      // Skill SKILL.md files
+      const operationalSkills = [
+        'ikai-ingest-workflow',
+        'ikai-query-workflow',
+        'ikai-connect-workflow',
+        'ikai-maintenance-workflow',
+        'graph-traversal',
+        'ingest-pipeline',
+      ];
+      for (const skill of operationalSkills) {
+        const dest = join(skillsDir, skill, 'SKILL.md');
+        const templateRel = join('skills', skill, 'SKILL.md');
+        if (copyTemplateIfAbsent(templateRel, dest)) {
+          scaffolded.push(`.github/skills/${skill}/SKILL.md`);
+        } else {
+          skipped.push(`.github/skills/${skill}/SKILL.md (already exists)`);
+        }
+      }
+
       fmt.success({
         namespace,
         path: targetDir,
         remote: selectedRemote,
+        created: [
+          '.ikai/config.yaml',
+          '.ikai/graph.json',
+          '.ikai/sources/',
+          'nodes/',
+        ],
+        agent_files_created: scaffolded,
+        agent_files_skipped: skipped,
       });
     });
 }

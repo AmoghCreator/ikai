@@ -1,11 +1,14 @@
 import { Command } from 'commander';
 import { join } from 'path';
+import { mkdirSync } from 'fs';
 import { OutputFormatter } from '../output/formatter.js';
 import { requireAuth, loadAuth } from '../auth/token.js';
 import { renderWikiPage } from '../render/wiki.js';
 import { regenerateIndex } from '../render/index.js';
+import { appendLogEntry } from '../render/log.js';
 import { getStore } from '../index.js';
 import { program } from '../index.js';
+import type { Node, Edge } from '../schema/types.js';
 import {
   findNamespaceRoot,
   readNamespaceConfig,
@@ -28,20 +31,76 @@ export function registerRenderCommands(prog: Command): void {
     }) => {
       const fmt = new OutputFormatter(opts.json ?? false);
 
-      // Try local-first: rebuild graph.json from nodes/*.md
+      // Try local-first: rebuild graph.json from nodes/*.md, then render wiki pages
       const nsRoot = findNamespaceRoot();
       if (nsRoot && (opts.all || !nodeId)) {
         const config = readNamespaceConfig(nsRoot);
         const namespace = opts.namespace ?? config.namespace;
         const ikaiDir = join(nsRoot, '.ikai');
+        const wikiDir = join(nsRoot, 'wiki');
+        mkdirSync(wikiDir, { recursive: true });
 
         // Rebuild graph.json from .md files
         const index = rebuildGraphIndex(nsRoot, namespace);
         writeGraphIndex(ikaiDir, index);
 
-        fmt.success({
-          rendered_pages: index.nodes.length,
+        // Build edge lookup for wiki page rendering
+        const allEdges: Edge[] = index.edges.map((e) => ({
+          id: e.id,
+          from_node: e.from,
+          to_node: e.to,
+          type: e.type as Edge['type'],
+          weight: e.weight,
+          authored_by: 'local',
           namespace,
+          created_at: new Date(0).toISOString(),
+        }));
+
+        // Build title lookup for resolving UUIDs to names in wiki links
+        const idToTitle = new Map<string, string>(index.nodes.map((n) => [n.id, n.title]));
+
+        // Render wiki page for every node
+        const nodes: Node[] = index.nodes.map((n) => ({
+          id: n.id,
+          namespace,
+          type: n.type,
+          title: n.title,
+          body: n.body,
+          sources: n.sources,
+          authority: n.authority,
+          last_confirmed_at: n.last_confirmed_at,
+          created_at: n.created_at,
+          updated_at: n.updated_at,
+        }));
+
+        let rendered = 0;
+        for (const node of nodes) {
+          const nodeEdges = allEdges.filter(
+            (e) => e.from_node === node.id || e.to_node === node.id,
+          );
+          await renderWikiPage(node, namespace, nodeEdges, idToTitle, wikiDir);
+          rendered++;
+        }
+
+        // Regenerate wiki/index.md
+        const byNs = new Map([[namespace, nodes]]);
+        await regenerateIndex(byNs, wikiDir);
+
+        // Append log entry
+        const auth = loadAuth();
+        await appendLogEntry({
+          operation: 'render',
+          actor: auth?.username ?? 'local',
+          namespace,
+          targetIds: nodes.map((n) => n.id),
+          timestamp: new Date().toISOString(),
+          detail: `rendered ${rendered} pages`,
+        }, wikiDir);
+
+        fmt.success({
+          rendered_pages: rendered,
+          namespace,
+          wiki_dir: wikiDir,
           graph_json_rebuilt: true,
         });
         return;

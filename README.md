@@ -17,7 +17,7 @@ A local-first knowledge graph you own, query from the CLI, and visualize in VS C
 9. [VS Code Extension](#vs-code-extension)
 10. [Running Tests](#running-tests)
 11. [Project Structure](#project-structure)
-13. [Architecture at a Glance](#architecture-at-a-glance)
+12. [Architecture at a Glance](#architecture-at-a-glance)
 
 ---
 
@@ -88,6 +88,7 @@ supabase status
 > **Root cause**: Supabase CLI only reads migrations from `supabase/migrations/` (with `YYYYMMDDHHmmss_` timestamp prefixes). The canonical SQL files live in `packages/cloud-api/migrations/` with `0001_` prefixes. If the copy step was skipped, `supabase start` creates a blank database with no tables, and every `ikai` write command fails with OFFLINE.
 >
 > **Fix**:
+>
 > ```bash
 > # Verify tables exist
 > psql postgresql://postgres:postgres@127.0.0.1:54322/postgres \
@@ -401,11 +402,11 @@ npx vitest --config vitest.config.ts
 
 Data now lives in **two places**:
 
-| Location | Contents | Source of truth? |
-|---|---|---|
-| `~/.ikai-data/` | `graph.db` (DuckDB cache), `auth.json`, `remotes.json`, `namespace-registry.json` | No — derived/config |
-| `<namespace-dir>/.ikai/` | `graph.json`, `config.yaml`, `sources/` | **Yes** |
-| `<namespace-dir>/nodes/` | One `.md` file per node | **Yes** |
+| Location                   | Contents                                                                                  | Source of truth?     |
+| -------------------------- | ----------------------------------------------------------------------------------------- | -------------------- |
+| `~/.ikai-data/`          | `graph.db` (DuckDB cache), `auth.json`, `remotes.json`, `namespace-registry.json` | No — derived/config |
+| `<namespace-dir>/.ikai/` | `graph.json`, `config.yaml`, `sources/`                                             | **Yes**        |
+| `<namespace-dir>/nodes/` | One `.md` file per node                                                                 | **Yes**        |
 
 The canonical data is the `.md` files + `graph.json` inside each namespace directory. DuckDB (`~/.ikai-data/graph.db`) is a query cache loaded from `graph.json` at runtime — it can always be regenerated.
 
@@ -535,12 +536,14 @@ User / AI Agent
 Local data lives in two places:
 
 **Global** (`~/.ikai-data/`):
+
 - `graph.db` — DuckDB query cache (loaded from `graph.json` at runtime, safe to delete)
 - `namespace-registry.json` — index of all locally cloned namespaces
 - `remotes.json` — named Supabase connections (mode 600)
 - `auth.json` — stored OAuth tokens (mode 600)
 
 **Per-namespace** (`<namespace-dir>/`):
+
 - `.ikai/graph.json` — canonical node/edge index (**source of truth**)
 - `.ikai/config.yaml` — namespace name, remote, sync timestamps
 - `.ikai/sources/` — raw ingested files

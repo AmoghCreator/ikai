@@ -1,6 +1,6 @@
 ---
 name: ikai-maintenance-workflow
-description: "REQUIRED for running an ikai maintenance session. Use when health-checking the graph, finding missed links, or resolving stale nodes, orphans, missing backlinks, or transitive redundancy. Triggers: ikai lint, ikai analyse link-predict, maintenance session, health check, missed links, find connections, stale nodes, orphan nodes, backlinks, clean up wiki, fix graph, graph health. Excludes ingest loop and query loop operations."
+description: "REQUIRED for running an ikai maintenance session. Use when health-checking the graph or resolving stale nodes, orphans, missing backlinks, or transitive redundancy. Triggers: ikai lint, maintenance session, health check, stale nodes, orphan nodes, backlinks, clean up wiki, fix graph, graph health. Excludes ingest loop, query loop, and connection-finding operations (use ikai-connect-workflow for missed links and cross-graph connections)."
 ---
 
 # ikai Maintenance Workflow Skill
@@ -10,17 +10,23 @@ description: "REQUIRED for running an ikai maintenance session. Use when health-
 **USE FOR:**
 - Developer asks for a graph health check, wiki cleanup, or lint pass
 - Any phrase like "lint the graph", "find stale nodes", "clean up orphans", "check backlinks", "maintenance session", "health check the knowledge base"
-- Any phrase like "find missed links", "find missing connections", "what connections am I missing", "link up the graph", "are there unconnected concepts"
 - Running `ikai lint` and interpreting its output
-- Running `ikai analyse --algo link-predict-content` (or other predictors) and converting candidates into edges
-- Resolving stale nodes, orphan nodes, missing backlinks, transitive-redundant edges, and semantically missing edges
+- Resolving stale nodes, orphan nodes, missing backlinks, and transitive-redundant edges
 
 **DO NOT USE FOR:**
 - Adding new source documents to the knowledge base (use `ikai-ingest-workflow`)
 - Answering questions from the graph (use `ikai-query-workflow`)
+- Finding missed links, new connections, or cross-graph edges (use `ikai-connect-workflow`)
 - Debugging lint source code in `packages/cli/src/lint/` (use `ingest-pipeline` skill)
 
 ## Core Knowledge
+
+### Design Principles
+
+1. **Title-first** — Present issues using node titles, not UUIDs. Use `ikai resolve` to look up short IDs when needed.
+2. **Use `--llm` everywhere** — All CLI commands support `--llm` for compact output. Always use it.
+3. **One issue at a time** — Present, confirm, apply. Do not batch-dump 20 issues. Work through them sequentially.
+4. **Quality over quantity** — A thoughtful edge addition is better than mechanically clearing every lint warning.
 
 ### The Maintenance Loop (Step-by-Step)
 
@@ -43,45 +49,24 @@ All subsequent commands that require `--namespace` MUST use the namespace discov
 **Step 1 — Run the full lint pass**
 
 ```bash
-ikai lint --namespace <ns> --stale --orphans --backlinks --transitive-reduction --json
+ikai lint --namespace <ns> --stale --orphans --backlinks --transitive-reduction --llm
 ```
 
 This surfaces all four structural issue types in a single pass. Note the **total issue count** — this becomes the baseline for reporting improvement.
 
-**Step 2 — Run missed-link discovery**
+> **Missed-link discovery (finding new semantic connections) is NOT part of maintenance.** Use `ikai-connect-workflow` for that. Maintenance handles only structural health issues surfaced by `ikai lint`.
 
-Lint only finds structural gaps (orphans, missing backlinks, etc.). It cannot find edges that are missing between *already-connected* nodes or between nodes in disconnected clusters. Run the link predictors to surface these:
+**Step 2 — Present all issues with recommended resolutions**
 
-```bash
-# Content-based: finds semantic connections regardless of graph structure
-# Run this FIRST — it catches cross-cluster links that structural predictors miss entirely
-ikai analyse --namespace <ns> --algo link-predict-content --limit 20 --json
+Present lint issues to the developer. The agent proposes; the developer confirms. **Never apply a graph mutation without explicit developer confirmation.**
 
-# Structural: common-neighbor score (for within-cluster gaps)
-ikai analyse --namespace <ns> --algo link-predict --limit 20 --json
+See the Resolution Playbook below.
 
-# Run components first if you don't know the graph structure
-ikai analyse --namespace <ns> --algo components --json
-```
-
-**Choose predictors based on graph state:**
-- Graph has multiple disconnected components (from `components` output) → **always run `link-predict-content`** — structural predictors are blind across disconnected clusters
-- Graph is mostly connected → run structural predictors first; `link-predict-content` as a secondary pass
-- After ingesting multiple documents from different domains → `link-predict-content` is mandatory
-
-See the **Missed-Link Discovery Playbook** below for how to interpret and act on each predictor's output.
-
-**Step 3 — Present all issues with recommended resolutions**
-
-Present lint issues and link-prediction candidates grouped separately. The agent proposes; the developer confirms. **Never apply a graph mutation without explicit developer confirmation.**
-
-See the Resolution Playbook and Missed-Link Discovery Playbook below.
-
-**Step 4 — Apply confirmed resolutions (one at a time)**
+**Step 3 — Apply confirmed resolutions (one at a time)**
 
 After the developer confirms an action, apply it immediately before moving to the next issue. This keeps the graph in a consistent state throughout the session.
 
-**Step 5 — Re-render after all confirmed mutations**
+**Step 4 — Re-render after all confirmed mutations**
 
 ```bash
 ikai render --namespace <ns>
@@ -89,15 +74,15 @@ ikai render --namespace <ns>
 
 Run `ikai render` once — after all mutations are applied, not after each one.
 
-**Step 6 — Report improvement**
+**Step 5 — Report improvement**
 
 Re-run lint and compare the new issue count against the baseline:
 
 ```bash
-ikai lint --namespace <ns> --stale --orphans --backlinks --transitive-reduction --json
+ikai lint --namespace <ns> --stale --orphans --backlinks --transitive-reduction --llm
 ```
 
-Report: "Maintenance complete. [N] lint issues + [P] missed links found; [M] edges added; [K] issues skipped. Issues remaining: [count]."
+Report: "Maintenance complete. [N] lint issues found; [M] resolved; [K] skipped. Issues remaining: [count]. Run `ikai-connect-workflow` to find missed semantic connections."
 
 ### Resolution Playbook
 
@@ -107,7 +92,6 @@ Report: "Maintenance complete. [N] lint issues + [P] missed links found; [M] edg
 | **Orphan node** | lint `--orphans` | Node title, node type, suggested candidate edges (based on cross-graph search — see details below) | `ikai add edge --from <orphan-id> --to <related-id> --type <edge-type>` |
 | **Missing backlink** | lint `--backlinks` | Source node title, target node title, the edge A→B that lacks a B→A reverse; ask developer to confirm bidirectionality — **see cycle guard below** | `ikai add edge --from <lint-to-id> --to <lint-from-id> --type supports` |
 | **Transitive redundancy** | lint `--transitive-reduction` | Three nodes A→B, B→C, and the redundant A→C direct edge; recommend removing A→C | `ikai remove edge --from <a-id> --to <c-id>` |
-| **Missed semantic link** | `link-predict-content` | Two nodes, their titles, score, and shared vocabulary terms — see Missed-Link Discovery Playbook | `ikai add edge --from <id> --to <id> --type <edge-type>` |
 
 #### Stale Node — Details
 
@@ -130,15 +114,15 @@ An orphan is a node with no edges to or from any other node. When resolving orph
 2. Extract 2–5 high-signal keywords or noun phrases from the title and body (avoid generic words like "data", "model", "system").
 3. For each keyword, run:
    ```bash
-   ikai search "<keyword>" --json
+   ikai search "<keyword>" --llm
    ```
    This returns matching nodes from **all namespaces across the entire database**.
 4. From the results, identify 1–3 nodes that are meaningfully related to the orphan. Exclude the orphan itself.
 5. For each candidate, decide the most appropriate edge type: `contradicts | supports | defines | extends | derived_from | mentions | proposes_change_to`
 6. Present the candidates to the developer:
-   > "Orphan: **'[orphan title]'** ([orphan ID], @namespace)
+   > "Orphan: **[orphan title]** `[orphanID]`
    > Suggested connections:
-   > - **'[candidate title]'** ([candidate ID], @candidate-namespace) — `[edge-type]` — [one-sentence justification]"
+   > - **[candidate title]** `[candidateID]` — `[edge-type]` — [one-sentence justification]"
 7. The developer confirms which (if any) edges to add. Then run:
    ```bash
    ikai add edge --from <orphan-id> --to <candidate-id> --type <edge-type>
@@ -152,85 +136,7 @@ An orphan is a node with no edges to or from any other node. When resolving orph
 
 If `ikai search` returns zero relevant results for all keywords, inform the developer: "No cross-graph candidates found for '[orphan title]'. The node may represent a genuinely novel concept — consider adding it manually via `ikai add node` context or leaving it unconnected for now."
 
-### Missed-Link Discovery Playbook
-
-Link prediction algorithms find edges that are absent from the graph but are likely meaningful. There are two categories:
-
-#### Content-based predictor (`link-predict-content`)
-
-Computes word-set Jaccard similarity between every non-adjacent pair using each node's title + body. Stop-words are filtered. **This is the most important predictor for maintenance** because it finds cross-cluster connections that the structural predictors cannot see at all.
-
-**When to run it:**
-- Always after ingesting from multiple documents or domains
-- Any time `ikai analyse --algo components` shows more than one connected component
-- Any time an agent dev-testing session surfaced "semantic overlap with no structural path"
-
-**Output fields:**
-```json
-{
-  "from": "<uuid>",
-  "from_title": "Ingest Operation",
-  "to": "<uuid>",
-  "to_title": "Knowledge Graph Creation and Enrichment",
-  "score": 0.143,
-  "shared_terms": ["graph", "ingest", "knowledge", "nodes", "source"]
-}
-```
-
-**Interpretation guide:**
-
-| Score range | Signal strength | Action |
-|-------------|----------------|--------|
-| ≥ 0.20 | Strong — likely a genuinely missing edge | Present to developer with high confidence |
-| 0.10–0.19 | Moderate — review `shared_terms`; infer the relationship | Present with the specific shared terms as justification |
-| 0.05–0.09 | Weak — many shared terms may be domain-generic ("graph", "node") | Present only for pairs where shared terms are non-trivial |
-| < 0.05 | Noise — skip, do not surface | — |
-
-**Choosing the edge type from `shared_terms`:**
-
-Do not default to `mentions` for every candidate. Read both node bodies and choose the most semantically precise type:
-
-| If the relationship is... | Use |
-|--------------------------|-----|
-| A is a specific example / instance of B | `extends` |
-| A provides evidence that B is true | `supports` |
-| A was built from / derived from the ideas in B | `derived_from` |
-| A gives the technical definition of B | `defines` |
-| A references B in passing, without strong dependency | `mentions` |
-| A says something that conflicts with B | `contradicts` |
-
-**Presenting a content-based candidate to the developer:**
-> "Missed link candidate (content similarity score: 0.143):
-> - **'Ingest Operation'** (`@devuser/karpgist`, `7703d152`) ↔ **'Knowledge Graph Creation and Enrichment'** (`@devuser/karpgist`, `7e5f88b7`)
-> - Shared vocabulary: graph, ingest, knowledge, nodes, source
-> - Suggested edge: `Ingest Operation` →`derived_from`→ `Knowledge Graph Creation and Enrichment`
-> - Justification: Both describe extracting structured knowledge from source documents.
-> Add this edge?"
-
-#### Structural predictors (`link-predict`, `link-predict-jaccard`, `link-predict-adamic`)
-
-These three predictors work from shared graph **neighbours** — they score pairs by how many common connections they already have. They are useful for finding gaps *within* a well-connected cluster, but contribute nothing for pairs that share zero neighbours (e.g., completely isolated document clusters).
-
-| Predictor | Best for |
-|-----------|----------|
-| `link-predict` (common-neighbor) | Dense graphs where many nodes share multiple neighbours |
-| `link-predict-jaccard` | Same as above, but normalises for high-degree hubs |
-| `link-predict-adamic` | Graphs with a few dominant hub nodes (penalises hub-bridge paths) |
-
-Run these as a secondary pass **after** `link-predict-content`. If `components` shows a single connected component, the structural predictors are sufficient on their own.
-
-**Output fields for structural predictors:**
-```json
-{ "from_id": "...", "from_title": "...", "to_id": "...", "to_title": "...", "score": 3 }
-```
-
-For `link-predict-content`, `score` is a Jaccard coefficient (0–1). For structural predictors, `score` is a raw common-neighbor count or Jaccard/Adamic-Adar coefficient.
-
-#### Batching and limits
-
-- Default `--limit` is 20. If fewer than 5 candidates have score ≥ 0.10, surface all of them. If more than 10 have score ≥ 0.10, present the top 10 first and offer to continue.
-- Group candidates by source cluster when presenting (e.g., "3 missed links from the LLM Wiki cluster to the Knowledge Graph paper cluster").
-- The developer does not need to confirm every candidate individually — they can say "add all" or "skip all" for a batch of similar candidates.
+> **Missed-link discovery (finding new semantic connections via link prediction) has moved to `ikai-connect-workflow`.** Maintenance only handles structural health issues surfaced by `ikai lint`.
 
 #### Missing Backlink — Details
 
@@ -276,6 +182,18 @@ ikai add edge --from B --to A --type supports
 - **Stale node with no original source**: If a stale node has no `derived_from` edges pointing to a source node, the agent cannot automatically suggest a "confirm from source" action. Recommend the developer review the body manually and either update it or remove it.
 
 ## Common Pitfalls
+
+### Shared Formatting Rules (all ikai workflows)
+
+These rules apply to all user-facing output from any ikai workflow skill.
+
+**Citation format**: When referencing a node in output to the developer, use the node title in bold with the first 8 hex chars of the UUID in backticks: **Node Title** `first8hex`. NEVER put full UUIDs in prose — they are implementation details.
+
+**Operational traces**: NEVER expose internal retrieval mechanics. Do not mention failed commands, fallback attempts, retries, or session/cache state ("Already in context", "No traversal needed"). Present results as if retrieval was seamless.
+
+**Prefix IDs**: `ikai traverse` and its subcommands (`parents`, `children`, `tree`, `explain`, `context`) accept prefix IDs (e.g. `d6d7b833` instead of the full UUID). The CLI resolves the prefix automatically. If the prefix is ambiguous, the CLI returns `AMBIGUOUS_PREFIX` — provide more characters.
+
+**`ikai search` flags**: `ikai search` accepts `--namespace <ns>` as a client-side post-filter. It searches all namespaces by default and filters results after retrieval.
 
 - **Passing `--namespace` to `ikai add edge`**: `ikai add edge` does not accept `--namespace`. The namespace is inferred from the node IDs. Adding `--namespace` will cause the command to error. Never include it.
 - **Using `related_to` as an edge type**: `related_to` is not a valid edge type and the CLI will reject it with `VALIDATION_ERROR`. Use `supports` or `mentions` for generic conceptual links. Full valid set: `contradicts | supports | defines | extends | derived_from | mentions | proposes_change_to`.
@@ -356,7 +274,7 @@ ikai analyse --namespace <ns> --algo link-predict-adamic --limit 20 --json
 
 | Predictor | Surface if score ≥ |
 |-----------|-------------------|
-| `link-predict-content` | 0.10 |
+| `link-predict-content` | 0.03 (results are cross-document only; same-source pairs excluded) |
 | `link-predict` | 2 (≥ 2 common neighbours) |
 | `link-predict-jaccard` | 0.15 |
 | `link-predict-adamic` | 0.30 |

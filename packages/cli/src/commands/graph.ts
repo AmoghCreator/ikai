@@ -1,9 +1,10 @@
 import { Command } from 'commander';
-import { OutputFormatter } from '../output/formatter.js';
 import { requireAuth } from '../auth/token.js';
 import { isValidNamespace, namespaceError } from '../schema/validation.js';
-import { getStore } from '../index.js';
+import { getStore, createFormatter } from '../index.js';
 import { program } from '../index.js';
+import { findNamespaceRoot, readGraphIndex } from '../local/index.js';
+import { join } from 'path';
 
 export function registerGraphCommand(prog: Command): void {
   prog
@@ -13,13 +14,15 @@ export function registerGraphCommand(prog: Command): void {
     .option('--filter-type <type>', 'Filter by node type')
     .option('--search <query>', 'Search node titles')
     .option('--json', 'Output as JSON')
+    .option('--llm', 'Compact output for LLM context')
     .action(async (opts: {
       namespace?: string;
       filterType?: string;
       search?: string;
       json?: boolean;
+      llm?: boolean;
     }) => {
-      const fmt = new OutputFormatter((opts.json ?? false) || (program.opts().json ?? false));
+      const fmt = createFormatter(opts);
       requireAuth();
 
       if (opts.namespace !== undefined && !isValidNamespace(opts.namespace)) {
@@ -45,7 +48,18 @@ export function registerGraphCommand(prog: Command): void {
         type: n.type,
         namespace: n.namespace,
         body: n.body ?? '',
+        file: '',
       }));
+
+      // Supplement nodes with file paths from local graph.json
+      const nsRoot = findNamespaceRoot();
+      if (nsRoot) {
+        const index = readGraphIndex(join(nsRoot, '.ikai'));
+        const fileMap = new Map(index.nodes.map((n) => [n.id, n.file]));
+        for (const node of nodes) {
+          node.file = fileMap.get(node.id) ?? '';
+        }
+      }
 
       if (opts.filterType) {
         nodes = nodes.filter((n) => n.type === opts.filterType);
