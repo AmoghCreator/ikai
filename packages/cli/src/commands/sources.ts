@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { createFormatter, getStore, program } from '../index.js';
-import { requireAuth } from '../auth/token.js';
+
 import { isValidNamespace, namespaceError } from '../schema/validation.js';
 
 export function registerSourcesCommand(prog: Command): void {
@@ -12,7 +12,6 @@ export function registerSourcesCommand(prog: Command): void {
     .option('--llm', 'Compact output for LLM context')
     .action(async (opts: { namespace: string; json?: boolean; llm?: boolean }) => {
       const fmt = createFormatter(opts);
-      requireAuth();
 
       if (!isValidNamespace(opts.namespace)) {
         fmt.error('VALIDATION_ERROR', namespaceError(opts.namespace));

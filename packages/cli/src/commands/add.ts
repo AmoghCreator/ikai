@@ -2,7 +2,8 @@ import { Command } from 'commander';
 import { randomUUID } from 'crypto';
 import { join } from 'path';
 import { OutputFormatter } from '../output/formatter.js';
-import { requireAuth, loadAuth } from '../auth/token.js';
+import { requireAuth } from '../auth/token.js';
+import { resolveIdentity } from '../auth/identity.js';
 import { checkAuthority, isWriteAllowed } from '../auth/authority.js';
 import { createProposal } from '../auth/proposals.js';
 import { isValidNamespace, isValidUuid, namespaceError } from '../schema/validation.js';
@@ -60,8 +61,8 @@ export function registerAddCommands(prog: Command): void {
       if (nsRoot) {
         const config = readNamespaceConfig(nsRoot);
         const namespace = opts.namespace ?? config.namespace;
-        const auth = loadAuth();
-        const authority = auth?.username ?? 'local';
+        const identity = resolveIdentity();
+        const authority = identity.username;
         const now = new Date().toISOString();
         const id = randomUUID();
 

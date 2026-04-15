@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { requireAuth } from '../auth/token.js';
+
 import { isValidNamespace, namespaceError } from '../schema/validation.js';
 import { buildAdjacencyList } from '../graph/adjacency.js';
 import { getStore, createFormatter } from '../index.js';
@@ -16,7 +16,6 @@ export function registerHubsCommand(prog: Command): void {
     .option('--llm', 'Compact output for LLM context')
     .action(async (opts: { namespace: string; limit: string; remote?: boolean; json?: boolean; llm?: boolean }) => {
       const fmt = createFormatter(opts);
-      requireAuth();
 
       if (!isValidNamespace(opts.namespace)) {
         fmt.error('VALIDATION_ERROR', namespaceError(opts.namespace));

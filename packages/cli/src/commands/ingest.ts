@@ -3,7 +3,8 @@ import { readFileSync, existsSync, mkdirSync } from 'fs';
 import { basename, join } from 'path';
 import { randomUUID } from 'crypto';
 import { OutputFormatter } from '../output/formatter.js';
-import { requireAuth, loadAuth } from '../auth/token.js';
+import { requireAuth } from '../auth/token.js';
+import { resolveIdentity } from '../auth/identity.js';
 import { checkAuthority, isWriteAllowed } from '../auth/authority.js';
 import { isValidNamespace, namespaceError } from '../schema/validation.js';
 import { storeRawSource } from '../ingest/source-store.js';
@@ -87,8 +88,8 @@ export function registerIngestCommand(prog: Command): void {
       if (nsRoot) {
         const config = readNamespaceConfig(nsRoot);
         const namespace = opts.namespace ?? config.namespace;
-        const auth = loadAuth();
-        const authority = auth?.username ?? 'local';
+        const identity = resolveIdentity();
+        const authority = identity.username;
         const now = new Date().toISOString();
         const ikaiDir = join(nsRoot, '.ikai');
         const nodesDir = join(nsRoot, 'nodes');

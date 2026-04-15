@@ -3,7 +3,7 @@ import { mkdirSync, existsSync, copyFileSync, readFileSync, writeFileSync } from
 import { join, resolve, basename, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { OutputFormatter } from '../output/formatter.js';
-import { loadAuth } from '../auth/token.js';
+import { resolveIdentity, isIdentityConfigured, saveIdentity, getSystemUsername } from '../auth/identity.js';
 import {
   writeNamespaceConfig,
   readNamespaceConfig,
@@ -92,10 +92,24 @@ export function registerInitCommand(prog: Command): void {
         return;
       }
 
-      // Auto-detect username from auth
-      const auth = loadAuth();
-      const owner = auth?.username ?? 'local';
-      const namespace = `@${owner}/${nsName}`;
+      // Auto-detect username from local identity
+      let identity = resolveIdentity();
+
+      // On first-ever init, prompt for username if not configured
+      if (!isIdentityConfigured()) {
+        const systemUser = getSystemUsername();
+        const { createInterface } = await import('readline/promises');
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        process.stdout.write('\n');
+        const answer = (await rl.question(`  Username (${systemUser}): `)).trim();
+        rl.close();
+        const chosenName = answer || systemUser;
+        identity = { username: chosenName, email: null };
+        saveIdentity(identity);
+        process.stdout.write(`  Identity saved to ~/.config/ikai/identity.yaml\n\n`);
+      }
+
+      const namespace = `@${identity.username}/${nsName}`;
 
       // Check for existing remotes
       const remotesConfig = readRemotesConfig();

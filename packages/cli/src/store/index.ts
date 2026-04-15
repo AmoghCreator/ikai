@@ -21,16 +21,16 @@ import type {
 import { STORE_ERROR_CODES } from '../schema/types.js';
 
 /**
- * StoreRouter: writes go to cloud first, then sync to local.
- * Reads check local first.
- * If cloud unreachable, returns read-only mode error on writes.
+ * StoreRouter: when a cloud store is available, writes go to cloud first, then sync to local.
+ * When cloud is null (local-only mode), reads are served from DuckDB.
+ * Reads always check local first.
  */
 export class StoreRouter {
-  private cloud: CloudStore;
+  private cloud: CloudStore | null;
   private local: LocalStore;
-  private _cloudReachable: boolean = true;
+  private _cloudReachable: boolean = false;
 
-  constructor(cloud: CloudStore, local: LocalStore) {
+  constructor(cloud: CloudStore | null, local: LocalStore) {
     this.cloud = cloud;
     this.local = local;
   }
@@ -46,7 +46,7 @@ export class StoreRouter {
       await this.loadAllLocalNamespaces();
     }
 
-    this._cloudReachable = await this.cloud.isReachable();
+    this._cloudReachable = this.cloud ? await this.cloud.isReachable() : false;
   }
 
   /**
@@ -80,6 +80,11 @@ export class StoreRouter {
     return this._cloudReachable;
   }
 
+  /** Type-safe accessor — only call when _cloudReachable is true. */
+  private get remote(): CloudStore {
+    return this.cloud!;
+  }
+
   private offlineError(): StoreResult<never> {
     return {
       data: null,
@@ -94,7 +99,7 @@ export class StoreRouter {
 
   async createNode(input: CreateNodeInput): Promise<StoreResult<Node>> {
     if (!this._cloudReachable) return this.offlineError();
-    const result = await this.cloud.createNode(input);
+    const result = await this.remote.createNode(input);
     if (result.data) {
       await this.local.upsertNode(result.data);
     }
@@ -105,7 +110,7 @@ export class StoreRouter {
     const local = await this.local.getNode(id);
     if (local.data) return local;
     if (!this._cloudReachable) return local;
-    const cloud = await this.cloud.getNode(id);
+    const cloud = await this.remote.getNode(id);
     if (cloud.data) {
       await this.local.upsertNode(cloud.data);
     }
@@ -118,7 +123,7 @@ export class StoreRouter {
 
   async updateNode(id: string, update: UpdateNodeInput): Promise<StoreResult<Node>> {
     if (!this._cloudReachable) return this.offlineError();
-    const result = await this.cloud.updateNode(id, update);
+    const result = await this.remote.updateNode(id, update);
     if (result.data) {
       await this.local.updateNode(id, update);
     }
@@ -127,7 +132,7 @@ export class StoreRouter {
 
   async deleteNode(id: string): Promise<StoreResult<{ deletedCount: number }>> {
     if (!this._cloudReachable) return this.offlineError();
-    const result = await this.cloud.deleteNode(id);
+    const result = await this.remote.deleteNode(id);
     if (result.data) {
       await this.local.deleteNode(id);
     }
@@ -138,7 +143,7 @@ export class StoreRouter {
     const local = await this.local.listNodesByNamespace(namespace);
     if (local.data && local.data.length > 0) return local;
     if (!this._cloudReachable) return local;
-    return this.cloud.listNodesByNamespace(namespace);
+    return this.remote.listNodesByNamespace(namespace);
   }
 
   async listAllNodes(): Promise<StoreResult<Node[]>> {
@@ -146,7 +151,7 @@ export class StoreRouter {
     const localNodes = local.data ?? [];
     if (!this._cloudReachable) return { data: localNodes, error: null };
 
-    const cloud = await this.cloud.listAllNodes();
+    const cloud = await this.remote.listAllNodes();
     const cloudNodes = cloud.data ?? [];
 
     // Merge: local-only nodes (not in cloud's namespace set) + all cloud nodes.
@@ -160,7 +165,7 @@ export class StoreRouter {
     const localNs = local.data ?? [];
     if (!this._cloudReachable) return { data: localNs, error: null };
 
-    const cloud = await this.cloud.listNamespaces();
+    const cloud = await this.remote.listNamespaces();
     const cloudNs = cloud.data ?? [];
     const merged = [...new Set([...cloudNs, ...localNs])].sort();
     return { data: merged, error: null };
@@ -170,7 +175,7 @@ export class StoreRouter {
     const local = await this.local.findNodesByTitle(namespace, title);
     if (local.data && local.data.length > 0) return local;
     if (!this._cloudReachable) return { data: [], error: null };
-    return this.cloud.findNodesByTitle(namespace, title);
+    return this.remote.findNodesByTitle(namespace, title);
   }
 
   /**
@@ -184,7 +189,7 @@ export class StoreRouter {
 
     if (!this._cloudReachable) return { data: localNodes, error: null };
 
-    const cloud = await this.cloud.searchNodes(query, limit);
+    const cloud = await this.remote.searchNodes(query, limit);
     const cloudNodes = cloud.data ?? [];
 
     // Merge: cloud nodes take precedence (authoritative), then local-only nodes
@@ -198,7 +203,7 @@ export class StoreRouter {
 
   async createEdge(input: CreateEdgeInput): Promise<StoreResult<Edge>> {
     if (!this._cloudReachable) return this.offlineError();
-    const result = await this.cloud.createEdge(input);
+    const result = await this.remote.createEdge(input);
     if (result.data) {
       await this.local.upsertEdge(result.data);
     }
@@ -209,12 +214,12 @@ export class StoreRouter {
     const local = await this.local.getEdge(id);
     if (local.data) return local;
     if (!this._cloudReachable) return local;
-    return this.cloud.getEdge(id);
+    return this.remote.getEdge(id);
   }
 
   async deleteEdge(id: string): Promise<StoreResult<{ deletedCount: number }>> {
     if (!this._cloudReachable) return this.offlineError();
-    const result = await this.cloud.deleteEdge(id);
+    const result = await this.remote.deleteEdge(id);
     if (result.data) {
       await this.local.deleteEdge(id);
     }
@@ -224,7 +229,7 @@ export class StoreRouter {
   async deleteNamespace(namespace: string): Promise<StoreResult<{ deletedNodes: number; deletedEdges: number }>> {
     await this.local.deleteNamespace(namespace);
     if (!this._cloudReachable) return this.offlineError();
-    return this.cloud.deleteNamespace(namespace);
+    return this.remote.deleteNamespace(namespace);
   }
 
   async listEdgesFromNode(nodeId: string): Promise<StoreResult<Edge[]>> {
@@ -244,7 +249,7 @@ export class StoreRouter {
     const localEdges = local.data ?? [];
     if (!this._cloudReachable) return { data: localEdges, error: null };
 
-    const cloud = await this.cloud.listAllEdges();
+    const cloud = await this.remote.listAllEdges();
     const cloudEdges = cloud.data ?? [];
 
     // Mirror the node merge: include edges for local-only namespaces.
@@ -257,7 +262,7 @@ export class StoreRouter {
 
   async createGrant(input: CreateNamespaceGrantInput): Promise<StoreResult<NamespaceGrant>> {
     if (!this._cloudReachable) return this.offlineError();
-    return this.cloud.createGrant(input);
+    return this.remote.createGrant(input);
   }
 
   async deleteGrant(
@@ -265,17 +270,17 @@ export class StoreRouter {
     grantedTo: string,
   ): Promise<StoreResult<{ deletedCount: number }>> {
     if (!this._cloudReachable) return this.offlineError();
-    return this.cloud.deleteGrant(namespace, grantedTo);
+    return this.remote.deleteGrant(namespace, grantedTo);
   }
 
   async listGrantsForNamespace(namespace: string): Promise<StoreResult<NamespaceGrant[]>> {
     if (!this._cloudReachable) return { data: [], error: null };
-    return this.cloud.listGrantsForNamespace(namespace);
+    return this.remote.listGrantsForNamespace(namespace);
   }
 
   async getGrantsForUser(username: string): Promise<StoreResult<NamespaceGrant[]>> {
     if (!this._cloudReachable) return { data: [], error: null };
-    return this.cloud.getGrantsForUser(username);
+    return this.remote.getGrantsForUser(username);
   }
 
   // ── Operation Log ──────────────────────────────────────────────────────────
@@ -286,7 +291,7 @@ export class StoreRouter {
     // Always write to local; also write to cloud when available
     const localResult = await this.local.appendLog(input);
     if (this._cloudReachable) {
-      await this.cloud.appendLog(input);
+      await this.remote.appendLog(input);
     }
     return localResult;
   }
@@ -295,7 +300,7 @@ export class StoreRouter {
 
   async createRawSource(input: CreateRawSourceInput): Promise<StoreResult<RawSource>> {
     if (!this._cloudReachable) return this.offlineError();
-    const result = await this.cloud.createRawSource(input);
+    const result = await this.remote.createRawSource(input);
     if (result.data) {
       await this.local.createRawSource(input);
     }
@@ -306,7 +311,7 @@ export class StoreRouter {
     const local = await this.local.getRawSourceByHash(contentHash);
     if (local.data) return local;
     if (!this._cloudReachable) return { data: null, error: null };
-    return this.cloud.getRawSourceByHash(contentHash);
+    return this.remote.getRawSourceByHash(contentHash);
   }
 
   async close(): Promise<void> {

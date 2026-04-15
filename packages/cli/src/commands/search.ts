@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { requireAuth } from '../auth/token.js';
+
 import { getStore, createFormatter } from '../index.js';
 import { program } from '../index.js';
 
@@ -14,7 +14,6 @@ export function registerSearchCommand(prog: Command): void {
     .option('--llm', 'Compact output for LLM context')
     .action(async (query: string, opts: { limit: string; namespace?: string; remote?: boolean; json?: boolean; llm?: boolean }) => {
       const fmt = createFormatter(opts);
-      requireAuth();
 
       const limit = Math.max(1, Math.min(100, parseInt(opts.limit, 10) || 30));
 

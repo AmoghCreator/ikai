@@ -34,6 +34,7 @@ import { registerRemoteCommand } from './commands/remote.js';
 import { registerNamespacesCommand } from './commands/namespaces.js';
 import { registerResolveCommand } from './commands/resolve.js';
 import { registerSourcesCommand } from './commands/sources.js';
+import { registerConfigCommand } from './commands/config.js';
 
 const program = new Command();
 
@@ -72,6 +73,7 @@ registerRemoteCommand(program);
 registerNamespacesCommand(program);
 registerResolveCommand(program);
 registerSourcesCommand(program);
+registerConfigCommand(program);
 
 // ── Store initialization ─────────────────────────────────────────────────────
 
@@ -79,7 +81,9 @@ async function createStore(): Promise<StoreRouter | null> {
   try {
     const config = await getConfig();
     const auth = loadAuth();
-    const cloud = new CloudStore(config.supabaseUrl, config.supabaseAnonKey, auth?.access_token);
+    const cloud = config
+      ? new CloudStore(config.supabaseUrl, config.supabaseAnonKey, auth?.access_token)
+      : null;
     const local = new LocalStore();
     const router = new StoreRouter(cloud, local);
     await router.init();
@@ -101,7 +105,7 @@ if (context) {
 program.hook('preAction', async (_thisCommand, actionCommand) => {
   // Skip store init for auth and meta commands
   const commandName = actionCommand.name();
-  if (['login', 'logout', 'status', 'version', 'help'].includes(commandName)) return;
+  if (['login', 'logout', 'status', 'version', 'help', 'set', 'get', 'show'].includes(commandName)) return;
 
   const store = await createStore();
   if (store) {

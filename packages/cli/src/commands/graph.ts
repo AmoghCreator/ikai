@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { requireAuth } from '../auth/token.js';
+
 import { isValidNamespace, namespaceError } from '../schema/validation.js';
 import { getStore, createFormatter } from '../index.js';
 import { program } from '../index.js';
@@ -23,7 +23,6 @@ export function registerGraphCommand(prog: Command): void {
       llm?: boolean;
     }) => {
       const fmt = createFormatter(opts);
-      requireAuth();
 
       if (opts.namespace !== undefined && !isValidNamespace(opts.namespace)) {
         fmt.error('VALIDATION_ERROR', namespaceError(opts.namespace));

@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { shortId } from '../output/formatter.js';
-import { requireAuth } from '../auth/token.js';
+
 import { getStore, createFormatter } from '../index.js';
 import { program } from '../index.js';
 
@@ -24,7 +24,6 @@ export function registerResolveCommand(prog: Command): void {
       llm?: boolean;
     }) => {
       const fmt = createFormatter(opts);
-      requireAuth();
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }

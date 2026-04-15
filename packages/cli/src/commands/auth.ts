@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { createHmac } from 'crypto';
 import { OutputFormatter } from '../output/formatter.js';
 import { saveAuth, clearAuth, loadAuth } from '../auth/token.js';
+import { resolveIdentity, saveIdentity, isIdentityConfigured, getIdentityFilePath } from '../auth/identity.js';
 import { getConfig } from '../config.js';
 
 const SUPABASE_LOCAL_JWT_SECRET = 'super-secret-jwt-token-with-at-least-32-characters-long';
@@ -24,11 +25,41 @@ function makeDevJwt(username: string): string {
 }
 
 export function registerAuthCommands(program: Command): void {
-  const auth = program.command('auth').description('Authentication commands');
+  const auth = program.command('auth').description('Identity and authentication commands');
 
+  // ── ikai auth status — show local identity + remote auth ──────────────────
+  auth
+    .command('status')
+    .description('Show current identity and authentication status')
+    .option('--json', 'Output as JSON')
+    .action((opts: { json?: boolean }) => {
+      const fmt = new OutputFormatter(opts.json ?? false);
+      const identity = resolveIdentity();
+      const authData = loadAuth();
+      const remoteAuthenticated = !!(authData?.access_token);
+
+      fmt.success({
+        identity: {
+          username: identity.username,
+          email: identity.email,
+          configured: isIdentityConfigured(),
+          config_file: getIdentityFilePath(),
+        },
+        remote: remoteAuthenticated ? {
+          authenticated: true,
+          provider: authData!.provider,
+          username: authData!.username,
+          namespace_root: authData!.namespace_root,
+        } : {
+          authenticated: false,
+        },
+      });
+    });
+
+  // ── ikai auth login — remote OAuth (opt-in) ───────────────────────────────
   auth
     .command('login')
-    .description('Authenticate with GitHub or Google via Supabase OAuth')
+    .description('Authenticate with a remote store (required for push/pull/federation)')
     .option('--provider <provider>', 'OAuth provider (github | google)', 'github')
     .option('--dev [username]', 'Write a local dev token without OAuth (local testing only)')
     .action(async (opts: { provider: string; dev?: string | boolean }) => {
@@ -49,6 +80,11 @@ export function registerAuthCommands(program: Command): void {
       }
 
       const config = await getConfig();
+      if (!config) {
+        fmt.error('NO_REMOTE', 'No remote configured. Set SUPABASE_URL and SUPABASE_ANON_KEY, or save credentials with: ikai remote add <name> <url> <key>');
+        return;
+      }
+
       const supabase = createClient(config.supabaseUrl, config.supabaseAnonKey);
 
       const provider = opts.provider === 'google' ? 'google' : 'github';
@@ -70,41 +106,14 @@ export function registerAuthCommands(program: Command): void {
       }
     });
 
+  // ── ikai auth logout — clear remote tokens ────────────────────────────────
   auth
     .command('logout')
-    .description('Clear stored authentication tokens')
+    .description('Clear stored remote authentication tokens')
     .option('--json', 'Output as JSON')
     .action((opts: { json?: boolean }) => {
       const fmt = new OutputFormatter(opts.json ?? false);
       clearAuth();
-      fmt.success({ message: 'Logged out successfully.' });
-    });
-
-  auth
-    .command('status')
-    .description('Show current authentication status')
-    .option('--json', 'Output as JSON')
-    .action((opts: { json?: boolean }) => {
-      const fmt = new OutputFormatter(opts.json ?? false);
-      const authData = loadAuth();
-
-      if (!authData || !authData.access_token) {
-        fmt.success({
-          authenticated: false,
-          provider: null,
-          username: null,
-          namespace_root: null,
-          namespaces_owned: [],
-        });
-        return;
-      }
-
-      fmt.success({
-        authenticated: true,
-        provider: authData.provider,
-        username: authData.username,
-        namespace_root: authData.namespace_root,
-        namespaces_owned: [`${authData.namespace_root}/`],
-      });
+      fmt.success({ message: 'Remote authentication cleared. Local identity unchanged.' });
     });
 }

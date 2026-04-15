@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { requireAuth } from '../auth/token.js';
+
 import { buildAdjacencyList } from '../graph/adjacency.js';
 import { bfs } from '../graph/bfs.js';
 import { dfs } from '../graph/dfs.js';
@@ -51,7 +51,6 @@ export function registerTraverseCommands(prog: Command): void {
       llm?: boolean;
     }) => {
       const fmt = createFormatter(opts);
-      requireAuth();
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
@@ -215,7 +214,6 @@ export function registerTraverseCommands(prog: Command): void {
     .option('--llm', 'Compact output for LLM context')
     .action(async (nodeId: string, opts: { json?: boolean; llm?: boolean }) => {
       const fmt = createFormatter(opts);
-      requireAuth();
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
@@ -253,7 +251,6 @@ export function registerTraverseCommands(prog: Command): void {
     .option('--llm', 'Compact output for LLM context')
     .action(async (nodeId: string, opts: { json?: boolean; llm?: boolean }) => {
       const fmt = createFormatter(opts);
-      requireAuth();
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
@@ -292,7 +289,6 @@ export function registerTraverseCommands(prog: Command): void {
     .option('--llm', 'Compact output for LLM context')
     .action(async (nodeId: string, opts: { depth: string; json?: boolean; llm?: boolean }) => {
       const fmt = createFormatter(opts);
-      requireAuth();
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
@@ -323,7 +319,6 @@ export function registerTraverseCommands(prog: Command): void {
     .option('--llm', 'Compact output for LLM context')
     .action(async (nodeId: string, opts: { json?: boolean; llm?: boolean }) => {
       const fmt = createFormatter(opts);
-      requireAuth();
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }
@@ -365,7 +360,6 @@ export function registerTraverseCommands(prog: Command): void {
     .option('--llm', 'Compact output for LLM context')
     .action(async (nodeId: string, opts: { maxNodes: string; json?: boolean; llm?: boolean }) => {
       const fmt = createFormatter(opts);
-      requireAuth();
 
       const store = getStore(program);
       if (!store) { fmt.error('OFFLINE', 'Store not available'); return; }

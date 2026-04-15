@@ -49,7 +49,7 @@ async function promptConfig(): Promise<IkaiConfig> {
   return config;
 }
 
-export async function getConfig(): Promise<IkaiConfig> {
+export async function getConfig(): Promise<IkaiConfig | null> {
   // 1. Env vars take priority (CI / power-user overrides)
   const supabaseUrl =
     process.env['SUPABASE_URL'] ?? process.env['IKAI_SUPABASE_URL'];
@@ -66,6 +66,6 @@ export async function getConfig(): Promise<IkaiConfig> {
     return { supabaseUrl: saved.supabaseUrl, supabaseAnonKey: saved.supabaseAnonKey };
   }
 
-  // 3. Interactive first-run prompt
-  return promptConfig();
+  // 3. No remote configured — local-only mode
+  return null;
 }
