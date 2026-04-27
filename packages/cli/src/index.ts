@@ -35,13 +35,14 @@ import { registerNamespacesCommand } from './commands/namespaces.js';
 import { registerResolveCommand } from './commands/resolve.js';
 import { registerSourcesCommand } from './commands/sources.js';
 import { registerConfigCommand } from './commands/config.js';
+import { BANNER } from './output/banner.js';
 
 const program = new Command();
 
 program
   .name('ikai')
   .description('Federated Knowledge Graph for AI Agents')
-  .version('0.1.0')
+  .version(`${BANNER}\n  v0.1.0\n`, '-v, -V, --version', 'Show ikai version')
   .option('--json', 'Output as machine-readable JSON')
   .option('--llm', 'Output compact, title-centric format optimised for LLM context windows');
 

@@ -341,6 +341,7 @@ export class IKAIGraphPanel {
       display: flex;
       min-height: 0;
       position: relative;
+      overflow: hidden;
     }
     #graph-container { flex: 1; min-width: 0; }
     #empty-state {
@@ -385,14 +386,23 @@ export class IKAIGraphPanel {
     }
     #inspector {
       width: 280px;
-      flex-shrink: 0;
+      position: absolute;
+      right: 0;
+      top: 0;
+      bottom: 0;
+      z-index: 20;
       border-left: 1px solid var(--vscode-panel-border);
-      background: var(--vscode-sideBar-background);
-      overflow-y: auto;
+      background: #ffffff;
+      overflow: hidden;
       display: none;
     }
-    #inspector.open { display: block; }
-    .inspector-body { padding: 10px 12px; }
+    #inspector.open { display: flex; flex-direction: column; }
+    .inspector-body {
+      padding: 10px 12px;
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+    }
     .inspector-body .node-title {
       font-size: 14px;
       font-weight: 600;
@@ -417,6 +427,12 @@ export class IKAIGraphPanel {
       line-height: 1.5;
       white-space: pre-wrap;
       word-break: break-word;
+      background: var(--vscode-editor-background, #1e1e1e);
+      border: 1px solid var(--vscode-panel-border, #333);
+      border-radius: 3px;
+      padding: 8px;
+      max-height: 300px;
+      overflow-y: auto;
     }
     .inspector-body .meta {
       font-size: 11px;

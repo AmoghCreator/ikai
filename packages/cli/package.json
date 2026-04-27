@@ -1,10 +1,32 @@
 {
-  "name": "@ikai/cli",
+  "name": "ikai-cli",
   "version": "0.1.0",
-  "description": "ikai CLI — Federated Knowledge Graph for AI Agents",
+  "description": "Local-first knowledge graph for AI agents — own your context, query from the CLI, visualize in VS Code",
   "type": "module",
+  "license": "MIT",
+  "author": "AmoghCreator",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AmoghCreator/ikai.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/AmoghCreator/ikai#readme",
+  "bugs": {
+    "url": "https://github.com/AmoghCreator/ikai/issues"
+  },
+  "keywords": [
+    "knowledge-graph",
+    "ai",
+    "llm",
+    "rag",
+    "cli",
+    "local-first",
+    "copilot",
+    "graph",
+    "markdown"
+  ],
   "bin": {
-    "ikai": "./dist/index.js"
+    "ikai": "dist/index.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -13,10 +35,13 @@
     "src/templates/**"
   ],
   "scripts": {
-    "build": "tsc --project tsconfig.json && node -e \"const{cpSync}=require('fs');cpSync('src/templates','dist/templates',{recursive:true})\"",
+    "build": "tsc --project tsconfig.json && node --input-type=module -e \"import{cpSync}from'fs';cpSync('src/templates','dist/templates',{recursive:true})\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint src/ --ext .ts"
+  },
+  "engines": {
+    "node": ">=20.0.0"
   },
   "dependencies": {
     "@duckdb/node-api": "1.5.1-r.1",

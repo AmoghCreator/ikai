@@ -95,6 +95,23 @@ function hasActiveHighlight(): boolean {
   return highlightState.visitedNodeIds.size > 0 || highlightState.citedNodeIds.size > 0;
 }
 
+/**
+ * Resolve a node identifier to a full UUID.
+ * Accepts either a full UUID (returned by `ikai traverse` without --llm) or
+ * an 8-char short ID (returned by `ikai traverse --llm` after compactForLlm
+ * strips hyphens and slices to 8 chars). Without this, highlight IDs from
+ * --llm mode never match the full UUIDs stored in fullData.nodes.
+ */
+function resolveFullId(id: string): string {
+  if (!id) return id;
+  // Already a full UUID — return as-is.
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return id;
+  // Short ID: find the first node whose UUID (hyphens stripped) starts with id.
+  const lower = id.toLowerCase();
+  const match = fullData.nodes.find(n => n.id.replace(/-/g, '').startsWith(lower));
+  return match ? match.id : id;
+}
+
 function clearHighlight(): void {
   highlightState = { visitedNodeIds: new Set(), citedNodeIds: new Set(), pathEdgeKeys: new Set() };
   const btn = document.getElementById('clear-hl-btn') as HTMLButtonElement | null;
@@ -742,9 +759,9 @@ window.addEventListener('message', (event: MessageEvent) => {
       pathEdges: { from: string; to: string }[];
     };
     highlightState = {
-      visitedNodeIds: new Set(hl.visitedNodeIds ?? []),
-      citedNodeIds: new Set(hl.citedNodeIds ?? []),
-      pathEdgeKeys: new Set((hl.pathEdges ?? []).map(e => `${e.from}->${e.to}`)),
+      visitedNodeIds: new Set((hl.visitedNodeIds ?? []).map(resolveFullId)),
+      citedNodeIds: new Set((hl.citedNodeIds ?? []).map(resolveFullId)),
+      pathEdgeKeys: new Set((hl.pathEdges ?? []).map(e => `${resolveFullId(e.from)}->${resolveFullId(e.to)}`)),
     };
     const clearBtn = document.getElementById('clear-hl-btn') as HTMLButtonElement | null;
     if (clearBtn) clearBtn.disabled = !hasActiveHighlight();

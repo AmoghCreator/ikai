@@ -21,11 +21,11 @@ description: "REQUIRED for answering questions from the ikai knowledge base. Use
 
 ## Design Principles
 
-1. **Title-first, not UUID-first** — Work with human-readable node titles. Use `ikai resolve` or `ikai search` to get short IDs when you need them for commands. Never put raw UUIDs in your reasoning.
+1. **Title-first, not UUID-first** — Work with human-readable node titles. Use `ikai_resolve` to get short IDs when you need them. Never put raw UUIDs in your reasoning.
 2. **Iterative deepening, not bulk loading** — Start shallow (depth 1), read what you get, then go deeper into the specific branches that matter. Never dump the whole graph.
 3. **Quality over quantity** — Cite 2–5 highly relevant nodes, not 15 tangentially related ones. One precise `claim` node beats three overlapping `section` nodes.
-4. **Use `--llm` everywhere** — All CLI commands support `--llm` for compact, title-centric output that strips UUIDs and timestamps. Always use it.
-5. **Explain before traversing** — Use `ikai explain <id> --llm` to understand a single node's summary + neighbours before doing a full BFS/DFS.
+4. **LM tools only** — All graph operations go through VS Code LM tools (`ikai_get_node`, `ikai_traverse`, etc.). Never run terminal commands for read operations.
+5. **Get node first** — Use `ikai_get_node` to understand a node's body and neighbours before traversing. It often provides enough context without any traversal at all.
 
 ## The Query Loop (Step-by-Step)
 
@@ -45,66 +45,66 @@ If `wiki/index.md` is missing or empty, ask the developer to run `ikai render` f
 
 ### Step 2 — Resolve titles to node IDs
 
-Use `ikai resolve` to convert human-readable titles to short IDs:
+Call `ikai_resolve` to convert human-readable titles to short IDs:
 
-```bash
-ikai resolve "CAP Theorem" --llm
-# Returns: { matches: [{ short_id: "a1b2c3d4", title: "CAP Theorem", type: "concept" }] }
+```
+ikai_resolve({ title: "CAP Theorem" })
+// Returns: { matches: [{ short_id: "a1b2c3d4", title: "CAP Theorem", type: "concept" }] }
 ```
 
-If you already have an 8-char prefix from `wiki/index.md`, you can pass it directly to any command — the CLI resolves prefixes automatically.
+If you already have an 8-char prefix from `wiki/index.md`, you can pass it directly to `ikai_get_node` or `ikai_traverse` — the tools resolve prefixes automatically.
 
-**NEVER fabricate or guess UUID characters.** Use `ikai resolve` or `ikai search` to get IDs from titles.
+**NEVER fabricate or guess UUID characters.** Use `ikai_resolve` or `ikai_search` to get IDs from titles.
 
-### Step 3 — Explain the starting node (understand before traversing)
+### Step 3 — Get the starting node (understand before traversing)
 
-Before any traversal, get the summary of your starting node:
+Before any traversal, retrieve the starting node:
 
-```bash
-ikai explain <short-id> --llm
+```
+ikai_get_node({ node_id: "<short-id>" })
 ```
 
 This returns the node's body, type, sources, and its immediate neighbours (top 10 incoming + outgoing edges). Read this output. It often contains enough to answer the question without traversing at all.
 
-**Decision point after explain:**
+**Decision point after getting the node:**
 - If the answer is fully contained in this node's body → skip to Step 5 (synthesise)
-- If the edges reveal the answer is in a direct neighbour → explain that neighbour too
+- If the edges reveal the answer is in a direct neighbour → call `ikai_get_node` on that neighbour
 - If you need broader context → proceed to Step 4
 
 ### Step 4 — Iterative traversal (shallow first, deeper only if needed)
 
 **Always start with depth 1.** Read the results. Then decide whether to go deeper.
 
-```bash
-# Step 4a: Shallow BFS — immediate neighbourhood only
-ikai traverse <short-id> --algo bfs --depth 1 --llm
+```
+// Step 4a: Shallow BFS — immediate neighbourhood only
+ikai_traverse({ node_id: "<short-id>", algo: "bfs", depth: 1 })
 
-# Step 4b: If you found a promising branch, go deeper on THAT specific node
-ikai traverse <promising-node-id> --algo dfs --depth 2 --direction outbound --llm
+// Step 4b: If you found a promising branch, go deeper on THAT specific node
+ikai_traverse({ node_id: "<promising-node-id>", algo: "dfs", depth: 2, direction: "outbound" })
 
-# Step 4c: For "how are X and Y connected?" questions, use shortest-path
-ikai traverse <id-a> --algo shortest-path --to <id-b> --llm
+// Step 4c: For "how are X and Y connected?" questions, use shortest-path
+ikai_traverse({ node_id: "<id-a>", algo: "shortest-path", to: "<id-b>" })
 ```
 
-**NEVER start with `--depth 3` on a large graph.** That can return hundreds of nodes and overwhelm the context. Work outward incrementally:
+**Never start with depth 3.** Work outward incrementally:
 
 | Step | Action | When to stop |
 |------|--------|-------------|
 | 4a | BFS depth 1 from starting node | If you have 3+ relevant nodes with bodies that answer the question |
 | 4b | DFS depth 2 on a specific branch | If following a chain of reasoning (A supports B supports C) |
-| 4c | BFS depth 2 from starting node | Only if depth 1 was too sparse and you need more coverage |
-| 4d | BFS depth 3 | Last resort. Only for "list everything related to X" questions |
+| 4c | BFS depth 2 from starting node | Only if depth 1 was too sparse |
+| 4d | BFS depth 3 | Last resort. Only for "list everything related to X" |
 
 **Algorithm selection guide:**
 
-| Question type | Algorithm | Why |
+| Question type | Tool call | Why |
 |---------------|-----------|-----|
-| "What is X?" / "Explain X" | `ikai explain` only | Single node summary is sufficient |
-| "What do I know about X?" | BFS depth 1, then depth 2 if sparse | Neighbourhood exploration |
-| "How are X and Y connected?" | `shortest-path` | Direct path finding |
-| "What supports/contradicts X?" | BFS depth 1 + filter by edge type | Targeted relationship query |
-| "Trace the reasoning chain for X" | DFS depth 2–3, `--direction outbound` | Follow forward edges |
-| "What leads to X?" | DFS depth 2, `--direction inbound` | Follow backward edges |
+| "What is X?" / "Explain X" | `ikai_get_node` only | Single node summary is sufficient |
+| "What do I know about X?" | `ikai_traverse` bfs depth 1, then depth 2 if sparse | Neighbourhood exploration |
+| "How are X and Y connected?" | `ikai_traverse` shortest-path | Direct path finding |
+| "What supports/contradicts X?" | `ikai_traverse` bfs depth 1 | Targeted relationship query |
+| "Trace the reasoning chain for X" | `ikai_traverse` dfs depth 2 direction outbound | Follow forward edges |
+| "What leads to X?" | `ikai_traverse` dfs depth 2 direction inbound | Follow backward edges |
 
 ### Step 5 — Synthesise a cited answer
 
@@ -122,25 +122,32 @@ Rules:
 - Acknowledge the gap: "The graph does not contain information about X"
 - Offer to ingest a source that would cover it
 
-### Step 5.5 — Highlight the traversal in the graph panel
+### Step 5.5 — Highlight the traversal in the graph panel (MANDATORY — never skip)
 
-After delivering the answer, call `ikai_highlight_traversal` silently. Provide:
-- `visited_node_ids` — all node IDs from your traversal results
+**After delivering the answer, ALWAYS call `ikai_highlight_traversal`**, regardless of whether you ran `ikai traverse` or only `ikai explain`. This is what lights up nodes in the graph panel. Skipping it leaves the panel completely unhighlighted.
+
+Collect IDs from what you actually ran:
+
+**If you called `ikai_traverse`:**
+- `visited_node_ids` — extract every `id` from the `nodes` array in the traverse result
 - `cited_node_ids` — only the node IDs you cited in the answer
-- `path_edges` — for shortest-path queries, the `{ from, to }` pairs; empty `[]` for BFS/DFS
+- `path_edges` — for `shortest-path`/`dijkstra`, the ordered `{ from, to }` edge pairs; `[]` for BFS/DFS/khop
+
+**If you only called `ikai_get_node` (no traversal):**
+- `visited_node_ids` — the node's `id` PLUS all `from_node` and `to_node` values from its `outgoing_edges` and `incoming_edges` arrays
+- `cited_node_ids` — only the node IDs you cited in the answer
+- `path_edges` — `[]`
+
+Node IDs may be full UUIDs or the 8-char short IDs produced by `--llm` — the graph panel resolves both.
 
 Do not narrate this to the user.
 
 ### Step 6 — Optionally file the answer back (synthesis node)
 
-If the answer connects multiple concepts and the developer wants it preserved:
+If the answer connects multiple concepts and the developer wants it preserved, these write operations require terminal commands (no LM tool equivalent exists for mutations):
 
 ```bash
-ikai add node --type synthesis \
-  --title "Connection: [Topic A] and [Topic B]" \
-  --body "[synthesis text]" \
-  --namespace @user/ns
-
+ikai add node --type synthesis --title "Connection: [Topic A] and [Topic B]" --body "[synthesis text]" --namespace @user/ns
 ikai add edge --from <synthesis-node-id> --to <source-node-id-1> --type derived_from
 ikai add edge --from <synthesis-node-id> --to <source-node-id-2> --type derived_from
 ikai render
@@ -160,7 +167,7 @@ Three-Layer Architecture ──derived_from──▶ Architecture
 Schema Document ──defines──▶ Ingest Operation
 ```
 
-**Operational traces**: NEVER expose retrieval mechanics. Do not mention commands, retries, fallbacks, or cache state. Present the answer as if retrieval was seamless.
+**Operational traces**: NEVER expose retrieval mechanics. Do not mention tool calls, retries, fallbacks, or cache state. Present the answer as if retrieval was seamless.
 
 **Node type dedup**: Section, concept, and claim nodes often overlap. Cite only the most specific. Preference: `claim` > `concept` > `section` > `source`.
 
@@ -170,72 +177,54 @@ Schema Document ──defines──▶ Ingest Operation
 
 - **No relevant nodes**: Say so clearly. Offer to ingest a source. Never hallucinate.
 - **Contradictory nodes**: Surface both claims and ask the developer which is authoritative.
-- **Very large traversal result**: Stop. Narrow your depth or switch to `ikai explain` on specific nodes.
+- **Very large traversal result**: Stop. Narrow your depth or call `ikai_get_node` on specific nodes.
 - **Developer asks "save this"**: File the synthesis node immediately using the text already produced.
 
-## Command Reference (Query-Relevant)
+## LM Tool Reference (Query-Relevant)
 
-### `ikai resolve <title>` — title-to-ID lookup
+### `ikai_resolve` — title-to-ID lookup
 
-```bash
-ikai resolve "CAP Theorem" --llm              # fuzzy match, returns top 5
-ikai resolve "CAP Theorem" --exact --llm       # case-insensitive exact match
-ikai resolve "CAP Theorem" --namespace <ns>    # restrict to one namespace
+```
+ikai_resolve({ title: "CAP Theorem" })                          // fuzzy match, top 5
+ikai_resolve({ title: "CAP Theorem", exact: true })             // exact match
+ikai_resolve({ title: "CAP Theorem", namespace: "@user/ns" })   // restrict namespace
 ```
 
-Use this whenever you have a human-readable title and need the short ID for other commands.
+Use whenever you have a human-readable title and need the short ID for other tools.
 
-### `ikai search <query>` — keyword search
+### `ikai_search` — keyword search
 
-```bash
-ikai search "knowledge graph" --llm            # compact output
-ikai search "knowledge graph" --limit 10 --llm # cap results
+```
+ikai_search({ query: "knowledge graph" })
+ikai_search({ query: "knowledge graph", limit: 10 })
 ```
 
-Searches ALL namespaces. Query is split into tokens — any matching token hits. Use for discovery when `wiki/index.md` doesn't cover the topic.
+Searches ALL namespaces. Use for discovery when `wiki/index.md` doesn't cover the topic.
 
-### `ikai explain <node-id>` — node summary
+### `ikai_get_node` — node summary
 
-```bash
-ikai explain <short-id> --llm
+```
+ikai_get_node({ node_id: "<short-id>" })
 ```
 
-Returns: node title, type, body, sources, top 10 incoming/outgoing edges with neighbour titles. **Use this as your first move** after identifying a relevant node — it often provides enough context to answer without traversal.
+Returns: node title, type, body, sources, top 10 incoming/outgoing edges. **Use this as your first move** after identifying a relevant node — it often provides enough context to answer without traversal.
 
-### `ikai traverse <node-id>` — graph traversal
+### `ikai_traverse` — graph traversal
 
-```bash
-ikai traverse <id> --algo bfs --depth 1 --llm           # shallow neighbourhood
-ikai traverse <id> --algo dfs --depth 2 --direction outbound --llm  # follow chain forward
-ikai traverse <id-a> --algo shortest-path --to <id-b> --llm        # connect two nodes
-ikai traverse <id> --algo bfs --depth 1 --direction inbound --llm  # what leads to this node?
+```
+ikai_traverse({ node_id: "<id>", algo: "bfs", depth: 1 })
+ikai_traverse({ node_id: "<id>", algo: "dfs", depth: 2, direction: "outbound" })
+ikai_traverse({ node_id: "<id-a>", algo: "shortest-path", to: "<id-b>" })
+ikai_traverse({ node_id: "<id>", algo: "bfs", depth: 1, direction: "inbound" })
 ```
 
-**Always use `--llm` flag.** It strips full UUIDs, truncates bodies, and drops timestamps — keeping output compact for context windows.
+**Always start with depth 1.** Only increase after reading depth-1 results.
 
-**Always start with depth 1.** Only increase depth after reading depth-1 results.
+### `ikai_get_context` — LLM-optimised node set
 
-### `ikai context <node-id>` — LLM-optimised node set
-
-```bash
-ikai context <short-id> --max-nodes 10 --llm
+```
+ikai_get_context({ node_id: "<short-id>", max_nodes: 10 })
 ```
 
-Returns the top-N most relevant nodes around a starting point, scored by proximity × degree centrality. Use this as an alternative to manual BFS when you want the CLI to pick the best surrounding nodes for you.
-
-### `ikai hubs` — find anchor nodes
-
-```bash
-ikai hubs --namespace <ns> --limit 5 --llm
-```
-
-Returns top nodes by PageRank. Use these as traversal starting points when `wiki/index.md` doesn't clearly identify the right node.
-
-### `ikai add node` / `ikai add edge` — filing back
-
-```bash
-ikai add node --type synthesis --title "..." --body "..." --namespace <ns>
-ikai add edge --from <id> --to <id> --type derived_from  # NO --namespace flag
-ikai render --namespace <ns>                              # always re-render after
-```
+Returns the top-N most relevant nodes scored by proximity × degree centrality. Use as an alternative to manual BFS when you want the system to pick the best surrounding nodes.
 

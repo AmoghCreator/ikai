@@ -3,6 +3,7 @@ import { mkdirSync, existsSync, copyFileSync, readFileSync, writeFileSync } from
 import { join, resolve, basename, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { OutputFormatter } from '../output/formatter.js';
+import { BANNER } from '../output/banner.js';
 import { resolveIdentity, isIdentityConfigured, saveIdentity, getSystemUsername } from '../auth/identity.js';
 import {
   writeNamespaceConfig,
@@ -60,6 +61,8 @@ export function registerInitCommand(prog: Command): void {
     .option('--json', 'Output as JSON')
     .action(async (name: string | undefined, opts: { json?: boolean }) => {
       const fmt = new OutputFormatter(opts.json ?? false);
+
+      if (!opts.json) process.stdout.write(BANNER + '\n');
 
       // Determine target directory
       let targetDir: string;

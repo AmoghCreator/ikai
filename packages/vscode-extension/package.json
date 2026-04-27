@@ -1,19 +1,45 @@
 {
-  "name": "ikai",
+  "name": "ikai-vscode",
+  "displayName": "IKAI — Knowledge Graph for AI Agents",
   "publisher": "ikai",
   "version": "0.1.0",
-  "description": "IKAI VS Code Extension — graph visualization and Copilot integration",
+  "description": "Visualize and query your knowledge graph inside VS Code — force-directed graph panel, Copilot LM tools, and @ikai chat participant",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AmoghCreator/ikai.git",
+    "directory": "packages/vscode-extension"
+  },
+  "homepage": "https://github.com/AmoghCreator/ikai#readme",
+  "bugs": {
+    "url": "https://github.com/AmoghCreator/ikai/issues"
+  },
+  "categories": [
+    "Visualization",
+    "Data Science",
+    "Other"
+  ],
+  "keywords": [
+    "knowledge-graph",
+    "ai",
+    "llm",
+    "copilot",
+    "graph",
+    "visualization",
+    "rag"
+  ],
   "main": "./dist/extension.js",
   "scripts": {
     "build": "node esbuild.mjs",
     "vscode:prepublish": "pnpm run build",
-    "package": "pnpm run build && vsce package --no-dependencies --allow-missing-repository",
+    "package": "pnpm run build && vsce package --no-dependencies",
     "lint": "eslint src/ --ext .ts",
     "test": "vitest run"
   },
   "engines": {
     "vscode": "^1.90.0"
   },
+  "activationEvents": ["onStartupFinished"],
   "contributes": {
     "commands": [
       {
@@ -40,8 +66,10 @@
       {
         "name": "ikai_get_node",
         "displayName": "Get IKAI Node",
+        "toolReferenceName": "ikai_get_node",
+        "canBeReferencedInPrompt": true,
         "modelDescription": "Retrieves a single node from the IKAI knowledge graph by its ID. Returns the node title, body, type, namespace, and all connected edge IDs.",
-        "description": "Retrieve a node from the IKAI knowledge graph by ID",
+        "userDescription": "Retrieve a node from the IKAI knowledge graph by ID",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -56,8 +84,10 @@
       {
         "name": "ikai_get_context",
         "displayName": "Get IKAI Context",
+        "toolReferenceName": "ikai_get_context",
+        "canBeReferencedInPrompt": true,
         "modelDescription": "Assembles an optimal context window of related nodes from the IKAI knowledge graph starting from a given node ID. Use this to gather relevant background knowledge before answering a question.",
-        "description": "Assemble optimal context nodes from the knowledge graph",
+        "userDescription": "Assemble optimal context nodes from the knowledge graph",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -74,17 +104,107 @@
         }
       },
       {
+        "name": "ikai_resolve",
+        "displayName": "Resolve IKAI Node Title",
+        "toolReferenceName": "ikai_resolve",
+        "canBeReferencedInPrompt": true,
+        "modelDescription": "Converts a human-readable node title to its short ID. Use this before calling ikai_get_node or ikai_traverse when you have a title from wiki/index.md but not a node ID. Returns the top matching nodes with their short IDs, types, and namespaces.",
+        "userDescription": "Resolve a node title to its short ID",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "The node title to look up (fuzzy match by default)"
+            },
+            "namespace": {
+              "type": "string",
+              "description": "Optional: restrict to a specific namespace"
+            },
+            "exact": {
+              "type": "boolean",
+              "description": "If true, use exact (case-insensitive) title match instead of fuzzy"
+            }
+          },
+          "required": ["title"]
+        }
+      },
+      {
+        "name": "ikai_search",
+        "displayName": "Search IKAI Graph",
+        "toolReferenceName": "ikai_search",
+        "canBeReferencedInPrompt": true,
+        "modelDescription": "Keyword search across all nodes in the knowledge graph. Returns matching nodes with their titles, types, namespaces, and body snippets. Use this for discovery when wiki/index.md does not clearly identify the right starting node.",
+        "userDescription": "Keyword search across all graph nodes",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Search query — split into tokens, any matching token hits"
+            },
+            "limit": {
+              "type": "number",
+              "description": "Maximum number of results to return"
+            },
+            "namespace": {
+              "type": "string",
+              "description": "Optional: restrict search to a specific namespace"
+            }
+          },
+          "required": ["query"]
+        }
+      },
+      {
+        "name": "ikai_traverse",
+        "displayName": "Traverse IKAI Graph",
+        "toolReferenceName": "ikai_traverse",
+        "canBeReferencedInPrompt": true,
+        "modelDescription": "Run a graph traversal algorithm from a starting node. Returns the visited nodes and edges. Default: algo=bfs, depth=1. Always start shallow and work outward only if depth-1 results are insufficient.",
+        "userDescription": "Run graph traversal (BFS/DFS/shortest-path) from a node",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "node_id": {
+              "type": "string",
+              "description": "Starting node ID (full UUID or 8-char short ID)"
+            },
+            "algo": {
+              "type": "string",
+              "enum": ["bfs", "dfs", "khop", "shortest-path", "dijkstra"],
+              "description": "Traversal algorithm. Use bfs for neighbourhood exploration, shortest-path/dijkstra to connect two nodes."
+            },
+            "depth": {
+              "type": "number",
+              "description": "Max traversal depth (default: 1). Start with 1, increase only if needed."
+            },
+            "direction": {
+              "type": "string",
+              "enum": ["inbound", "outbound", "both"],
+              "description": "Edge direction to follow (default: both)"
+            },
+            "to": {
+              "type": "string",
+              "description": "Target node ID — required for shortest-path and dijkstra"
+            }
+          },
+          "required": ["node_id", "algo"]
+        }
+      },
+      {
         "name": "ikai_highlight_traversal",
         "displayName": "Highlight Graph Traversal",
-        "modelDescription": "Highlights nodes and edges on the IKAI graph panel after a query. Call this after every ikai query workflow answer. Provide visited_node_ids (all traversed nodes), cited_node_ids (nodes cited in your answer), and path_edges (ordered from/to pairs for shortest-path queries, empty array otherwise). The graph panel dims unhighlighted elements and applies gold rings to cited nodes.",
-        "description": "Highlight traversal results on the IKAI graph panel",
+        "toolReferenceName": "ikai_highlight_traversal",
+        "canBeReferencedInPrompt": true,
+        "modelDescription": "Highlights nodes and edges on the IKAI graph panel after a query. Call this after every ikai query workflow answer. Provide visited_node_ids (all traversed nodes), cited_node_ids (nodes cited in your answer), and path_edges (ordered from/to pairs for shortest-path queries, empty array otherwise). Node IDs may be full UUIDs or the 8-char short IDs produced by ikai traverse --llm; both are accepted. The graph panel dims unhighlighted elements and applies gold rings to cited nodes.",
+        "userDescription": "Highlight traversal results on the IKAI graph panel",
         "inputSchema": {
           "type": "object",
           "properties": {
             "visited_node_ids": {
               "type": "array",
               "items": { "type": "string" },
-              "description": "All node IDs returned by ikai traverse (the full traversal result)"
+              "description": "All node IDs returned by ikai traverse (the full traversal result). Accepts full UUIDs or 8-char short IDs from --llm output."
             },
             "cited_node_ids": {
               "type": "array",

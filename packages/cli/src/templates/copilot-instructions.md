@@ -18,12 +18,12 @@ ikai implements the LLM Wiki pattern: instead of re-deriving answers from raw do
 
 ## Four Operational Loops
 
-| Loop | When to use | Entry point |
-|------|-------------|-------------|
-| **Ingest** | Adding a new source document to the knowledge base | `ikai ingest` |
-| **Connect** | After ingest, link new nodes into the existing graph; or on demand to discover missed connections | `ikai search` + `ikai analyse` + `ikai add edge` |
-| **Query** | Answering a question from the graph | `ikai traverse` (after reading `wiki/index.md`) |
-| **Maintenance** | Health-checking the graph — stale nodes, orphans, backlinks, transitive redundancy | `ikai lint` |
+| Loop | When to use | Skill to load |
+|------|-------------|---------------|
+| **Ingest** | Adding a new source document to the knowledge base | `ikai-ingest-workflow` |
+| **Connect** | After ingest, link new nodes; or on demand to discover missed connections | `ikai-connect-workflow` |
+| **Query** | Answering a question from the graph | `ikai-query-workflow` (uses LM tools — no terminal commands) |
+| **Maintenance** | Health-checking the graph — stale nodes, orphans, backlinks | `ikai-maintenance-workflow` |
 
 ## Navigation Artifact Rule
 
@@ -31,14 +31,14 @@ Before answering any question from the graph, **always read `wiki/index.md` firs
 
 ## Namespace Detection Rule
 
-Before running any `ikai` command that accepts `--namespace`, read `.ikai/config.yaml` in the workspace root to find the active namespace. Never guess or default to `@owner/project`.
+Before any operation, read `.ikai/config.yaml` in the workspace root to find the active namespace. Never guess or default to `@owner/project`.
 
-```bash
+```yaml
 # .ikai/config.yaml contains the active namespace, e.g.:
 # namespace: @yourname/your-project
 ```
 
-If `.ikai/config.yaml` is missing, run `ikai init <name>` first.
+If `.ikai/config.yaml` is missing, ask the developer to run `ikai init <name>` first.
 
 ## About This Knowledge Base
 

@@ -2,7 +2,7 @@ import { Command } from 'commander';
 import { join } from 'path';
 import { mkdirSync } from 'fs';
 import { OutputFormatter } from '../output/formatter.js';
-import { requireAuth } from '../auth/token.js';
+import { requireAuth, loadAuth } from '../auth/token.js';
 import { resolveIdentity } from '../auth/identity.js';
 import { renderWikiPage } from '../render/wiki.js';
 import { regenerateIndex } from '../render/index.js';
